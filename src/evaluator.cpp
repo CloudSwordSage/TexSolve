@@ -205,6 +205,21 @@ RCP<const Basic> symengine_expression(const Node &node, const std::map<std::stri
     return substitutions.empty() ? expression : expression->subs(substitutions);
 }
 
+std::string node_latex(const Node &node) {
+    try {
+        std::string result = SymEngine::latex(*SymEngine::parse(to_backend_syntax(node)));
+        // Generated LaTeX is fed back through the TexSolve parser, which does
+        // not treat a space between a number and a symbol as implicit
+        // multiplication; whitespace is never significant in these results.
+        result.erase(std::remove_if(result.begin(), result.end(), [](unsigned char ch) {
+            return std::isspace(ch) != 0;
+        }), result.end());
+        return result;
+    } catch (...) {
+        return to_backend_syntax(node);
+    }
+}
+
 std::optional<std::string> integrate_simple(const Node &node, const std::string &variable) {
     if (node.kind == NodeKind::Integer || node.kind == NodeKind::Real) {
         return node.text + " " + variable;
@@ -219,6 +234,35 @@ std::optional<std::string> integrate_simple(const Node &node, const std::string 
         if (exponent == -1) return "\\ln{" + variable + "}";
         return "\\frac{" + variable + "^{" + std::to_string(exponent + 1) + "}}{" +
                std::to_string(exponent + 1) + "}";
+    }
+    if (node.kind == NodeKind::Binary && node.text == "^" && node.children.size() == 2 &&
+        node.children[0].kind == NodeKind::Symbol && node.children[0].text == "e") {
+        const auto contains_variable = [&](const Node &candidate, const auto &self) -> bool {
+            if (candidate.kind == NodeKind::Symbol && symbol_name(candidate.text) == variable)
+                return true;
+            return std::any_of(candidate.children.begin(), candidate.children.end(),
+                               [&](const auto &child) { return self(child, self); });
+        };
+        const Node &exponent = node.children[1];
+        if (exponent.kind == NodeKind::Symbol && symbol_name(exponent.text) == variable) {
+            return "e^{" + variable + "}";
+        }
+        if (exponent.kind == NodeKind::Binary &&
+            (exponent.text == "implicit" || exponent.text == "\\cdot" ||
+             exponent.text == "\\times" || exponent.text == "*") &&
+            exponent.children.size() == 2) {
+            const bool left_has_variable = contains_variable(exponent.children[0], contains_variable);
+            const bool right_has_variable = contains_variable(exponent.children[1], contains_variable);
+            if (left_has_variable != right_has_variable) {
+                const Node &constant = left_has_variable ? exponent.children[1] : exponent.children[0];
+                return "\\frac{e^{" + node_latex(exponent) + "}}{" + node_latex(constant) + "}";
+            }
+        }
+        if (exponent.kind == NodeKind::Unary && exponent.text == "-" &&
+            exponent.children.size() == 1 && exponent.children[0].kind == NodeKind::Symbol &&
+            symbol_name(exponent.children[0].text) == variable) {
+            return "-e^{-" + variable + "}";
+        }
     }
     if (node.kind == NodeKind::Binary && (node.text == "+" || node.text == "-") && node.children.size() == 2) {
         auto left = integrate_simple(node.children[0], variable);
@@ -578,7 +622,7 @@ double numeric_integrand(double value, void *raw) noexcept {
 }
 
 Evaluation numeric_integral(const Node &root, const std::map<std::string, Node> &bindings,
-                            int32_t backend) {
+                            int32_t backend, uint32_t precision) {
     if (root.children.size() != 3 || root.text.starts_with("iint")) {
         return failure(TEXSOLVE_STATUS_NO_ANALYTIC_SOLUTION, TEXSOLVE_DIAGNOSTIC_BACKEND_CAPABILITY,
                        "numeric integration requires one finite interval");
@@ -588,12 +632,17 @@ Evaluation numeric_integral(const Node &root, const std::map<std::string, Node> 
                           SymEngine::symbol(symbol_name(root.text.substr(separator + 1))), false};
     const double lower = SymEngine::eval_double(*symengine_expression(root.children[0], bindings));
     const double upper = SymEngine::eval_double(*symengine_expression(root.children[1], bindings));
+    // Double-precision quadrature cannot resolve more than max_digits10 digits;
+    // clamp the tolerance before it falls below the representable precision.
+    // A 1e-12 floor is the practical limit for the fixed GSL/Boost workspaces.
+    const double tolerance =
+        std::max(1e-12, std::pow(10.0, -static_cast<double>(std::min<uint32_t>(precision, 12))));
     double value = 0.0;
     double error = 0.0;
     std::string backend_name;
     if (backend == TEXSOLVE_INTEGRATION_BOOST_MATH) {
         value = boost::math::quadrature::gauss_kronrod<double, 61>::integrate(
-            [&](double x) { return numeric_integrand(x, &data); }, lower, upper, 15, 1e-12, &error);
+            [&](double x) { return numeric_integrand(x, &data); }, lower, upper, 15, tolerance, &error);
         backend_name = "boost_math";
     } else {
         static std::once_flag gsl_error_handler;
@@ -603,7 +652,7 @@ Evaluation numeric_integral(const Node &root, const std::map<std::string, Node> 
         if (!workspace) return failure(TEXSOLVE_STATUS_INTERNAL_ERROR, TEXSOLVE_DIAGNOSTIC_INTERNAL_EXCEPTION,
                                        "GSL workspace allocation failed", "gsl");
         gsl_function function{numeric_integrand, &data};
-        const int status = gsl_integration_qag(&function, lower, upper, 1e-12, 1e-12, 1000,
+        const int status = gsl_integration_qag(&function, lower, upper, tolerance, tolerance, 1000,
                                                GSL_INTEG_GAUSS61, workspace.get(), &value, &error);
         if (data.failed) return failure(TEXSOLVE_STATUS_NOT_CONVERGED,
             TEXSOLVE_DIAGNOSTIC_NUMERICAL_FAILURE, "numeric integrand evaluation failed", "gsl");
@@ -616,13 +665,14 @@ Evaluation numeric_integral(const Node &root, const std::map<std::string, Node> 
     Evaluation result;
     result.kind = TEXSOLVE_RESULT_REAL;
     result.name = "value";
-    result.precision_digits = 15;
+    result.precision_digits = precision;
+    const auto digits = std::min<uint32_t>(precision, std::numeric_limits<double>::max_digits10);
     std::ostringstream rendered;
-    rendered << std::setprecision(15) << value;
+    rendered << std::setprecision(digits) << value;
     result.approximation = rendered.str();
     result.backend = std::move(backend_name);
     std::ostringstream error_text;
-    error_text << std::setprecision(15) << error;
+    error_text << std::setprecision(digits) << error;
     result.error_estimate = error_text.str();
     return result;
 }
@@ -863,7 +913,8 @@ Evaluation evaluate_symengine(const Node &root, int32_t operation,
         auto antiderivative = integrate_simple(body, variable);
         if (!antiderivative && root.children.size() == 3) {
             return numeric_integral(root, bindings, integration_backend == TEXSOLVE_INTEGRATION_AUTO
-                                                        ? TEXSOLVE_INTEGRATION_GSL : integration_backend);
+                                                        ? TEXSOLVE_INTEGRATION_GSL : integration_backend,
+                                    precision);
         }
         if (!antiderivative) return failure(TEXSOLVE_STATUS_NO_ANALYTIC_SOLUTION,
             TEXSOLVE_DIAGNOSTIC_BACKEND_CAPABILITY, "no analytic antiderivative is available", backend);
@@ -1048,8 +1099,11 @@ std::string to_backend_syntax(const Node &node,
         case NodeKind::Binary: {
             const std::string op = node.text == "frac" ? "/" :
                                    (node.text == "implicit" || node.text == "\\cdot" || node.text == "\\times") ? "*" : node.text;
-            return "(" + to_backend_syntax(node.children[0], real_bindings) + op +
-                   to_backend_syntax(node.children[1], real_bindings) + ")";
+            // Parenthesize each operand: nested powers, subtraction, and
+            // division are otherwise re-associated by the backend parser
+            // (for example (sqrt(2))^2 would become 2^(1/(2^2))).
+            return "((" + to_backend_syntax(node.children[0], real_bindings) + ")" + op + "(" +
+                   to_backend_syntax(node.children[1], real_bindings) + "))";
         }
         case NodeKind::Call: {
             if (node.text.starts_with("sqrt:")) {

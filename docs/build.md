@@ -23,6 +23,8 @@ bash -c 'ctest --test-dir build_gcc --output-on-failure'
 | `texsolve_shared` | `texsolve.dll` + import library | `TexSolve::shared` | 导出 C ABI |
 | `texsolve_static` | `libtexsolve_static.a` | `TexSolve::static` | 定义 `TEXSOLVE_STATIC` |
 | `texsolve_cli` | `texsolve.exe` | 无库别名 | 默认链接 shared |
+| `texsolve_mcp_core` | `libtexsolve_mcp_core.a` | 不安装 | MCP 协议、JSON、工具与 Context 管理 |
+| `texsolve_mcp` | `texsolve-mcp.exe` | 无库别名 | 静态链接数学引擎的 MCP stdio 服务器 |
 | `texsolve_tests` | 测试可执行文件集合 | 不安装 | CTest 注册 |
 | `texsolve_static_consumer` | 静态 ABI smoke test | 不安装 | 验证同一公开头 |
 
@@ -63,7 +65,10 @@ shared/static 必须复用同一 object library 或同一源码清单，避免�
 |---|---|---|
 | `TEXSOLVE_BUILD_TESTS` | `ON`（顶层） | 构建并注册测试 |
 | `TEXSOLVE_BUILD_CLI` | `ON` | 构建动态链接 CLI |
+| `TEXSOLVE_BUILD_MCP` | `ON` | 构建静态链接的 MCP stdio 服务器 |
 | `TEXSOLVE_ENABLE_INSTALL` | `ON` | 生成 install/export 规则 |
+
+MCP 目标与 CLI、测试目标相互独立。关闭 `TEXSOLVE_BUILD_MCP` 不影响其他目标；启用测试时，MCP 协议测试和依赖检查会一同注册。MCP 的构建、传输、工具、Context 与客户端配置见 [mcp.md](mcp.md)。
 
 不为每个后端提供编译开关；既然首版承诺运行时选择，配置缺少任一承诺后端即失败。
 
@@ -71,6 +76,7 @@ shared/static 必须复用同一 object library 或同一源码清单，避免�
 
 ```text
 <prefix>/bin/texsolve.exe
+<prefix>/bin/texsolve-mcp.exe
 <prefix>/bin/texsolve.dll
 <prefix>/lib/libtexsolve.dll.a
 <prefix>/lib/libtexsolve_static.a
@@ -80,6 +86,8 @@ shared/static 必须复用同一 object library 或同一源码清单，避免�
 <prefix>/lib/cmake/TexSolve/TexSolveConfigVersion.cmake
 <prefix>/lib/cmake/TexSolve/TexSolveTargets.cmake
 ```
+
+`texsolve-mcp.exe` 在 GCC/UCRT64 下使用 `-static -static-libgcc -static-libstdc++`，并静态解析 libintl/libiconv/libgfortran/libstdc++。它不依赖 `texsolve.dll`、GCC 运行时 DLL 或 MSYS2 DLL，只依赖 Windows 系统 DLL 和 UCRT API set。`mcp_dependency_check` 在 CTest 中用 `objdump` 验证该约束。
 
 包版本兼容策略为 `SameMajorVersion`。Config 必须验证或定位运行 TexSolve 所需的传递依赖，不得写死构建机绝对路径。
 
@@ -96,6 +104,7 @@ target_link_libraries(app PRIVATE TexSolve::shared) # 或 TexSolve::static
 bash -c 'cmake --install build_gcc --prefix build_gcc/install'
 bash -c 'cmake -G Ninja -S tests/consumer -B build_consumer -DCMAKE_PREFIX_PATH="$PWD/build_gcc/install"'
 bash -c 'cmake --build build_consumer && ctest --test-dir build_consumer --output-on-failure'
+bash -c 'ctest --test-dir build_gcc -R mcp --output-on-failure'
 ```
 
-consumer 必须分别链接 `TexSolve::shared` 与 `TexSolve::static`。动态 consumer 的测试环境把安装 `bin` 加入 `PATH`，不复制 DLL 到源码树。
+consumer 必须分别链接 `TexSolve::shared` 与 `TexSolve::static`。动态 consumer 的测试环境把安装 `bin` 加入 `PATH`，不复制 DLL 到源码树。MCP 测试使用的二进制是构建树中的 `texsolve-mcp.exe`，与安装产物同源。

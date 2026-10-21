@@ -9,6 +9,7 @@ find_package(Intl REQUIRED)
 
 option(TEXSOLVE_BUILD_TESTS "Build TexSolve tests" ${PROJECT_IS_TOP_LEVEL})
 option(TEXSOLVE_BUILD_CLI "Build the TexSolve command-line program" ON)
+option(TEXSOLVE_BUILD_MCP "Build the TexSolve MCP stdio server" ON)
 option(TEXSOLVE_ENABLE_INSTALL "Generate TexSolve install rules" ON)
 
 set(CMAKE_CXX_STANDARD 20)
@@ -52,10 +53,14 @@ target_include_directories(texsolve_shared PUBLIC "$<BUILD_INTERFACE:${PROJECT_S
 target_include_directories(texsolve_static PUBLIC "$<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>" "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
 target_compile_definitions(texsolve_static INTERFACE TEXSOLVE_STATIC)
 target_link_libraries(texsolve_shared PRIVATE TexSolveThirdParty::all Intl::Intl)
+# Use the plain library name for the static target so a consumer that requests a
+# fully static runtime (-static) resolves libintl.a instead of libintl.dll.a.
+# The imported Intl::Intl target pins an absolute import library path, which
+# would keep a static-linked MCP server dependent on libintl-8.dll.
 target_link_libraries(texsolve_static PUBLIC
   "$<BUILD_INTERFACE:TexSolveThirdParty::all>"
   "$<INSTALL_INTERFACE:TexSolveThirdParty::all>"
-  Intl::Intl)
+  intl)
 
 if(TEXSOLVE_BUILD_CLI)
   add_executable(texsolve_cli src/cli.cpp src/parser.cpp src/i18n.cpp)
@@ -64,6 +69,29 @@ if(TEXSOLVE_BUILD_CLI)
   target_link_libraries(texsolve_cli PRIVATE TexSolve::shared TexSolveThirdParty::all Intl::Intl)
   target_include_directories(texsolve_cli PRIVATE "${PROJECT_SOURCE_DIR}/src")
   target_compile_options(texsolve_cli PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
+if(TEXSOLVE_BUILD_MCP)
+  add_library(texsolve_mcp_core STATIC
+    src/mcp/json.cpp
+    src/mcp/context_store.cpp
+    src/mcp/tools.cpp
+    src/mcp/server.cpp)
+  target_include_directories(texsolve_mcp_core PUBLIC "${PROJECT_SOURCE_DIR}/src")
+  target_link_libraries(texsolve_mcp_core PUBLIC TexSolve::static)
+  target_compile_options(texsolve_mcp_core PRIVATE -Wall -Wextra -Wpedantic)
+  # Static runtime is an interface requirement: the MCP server must start on a
+  # machine without the UCRT64 GCC runtime DLLs. Tests consume the same core and
+  # are linked the same way so they validate the shipped binary.
+  if(MINGW)
+    target_link_libraries(texsolve_mcp_core PUBLIC iconv)
+    target_link_options(texsolve_mcp_core INTERFACE -static -static-libgcc -static-libstdc++)
+  endif()
+
+  add_executable(texsolve_mcp src/mcp/main.cpp)
+  set_target_properties(texsolve_mcp PROPERTIES OUTPUT_NAME texsolve-mcp)
+  target_link_libraries(texsolve_mcp PRIVATE texsolve_mcp_core)
+  target_compile_options(texsolve_mcp PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 
 if(TEXSOLVE_BUILD_TESTS)
@@ -83,6 +111,9 @@ if(TEXSOLVE_ENABLE_INSTALL)
     LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR})
   if(TEXSOLVE_BUILD_CLI)
     install(TARGETS texsolve_cli RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+  endif()
+  if(TEXSOLVE_BUILD_MCP)
+    install(TARGETS texsolve_mcp RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
   endif()
   install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
   set(TEXSOLVE_ARCHIVE_FILENAMES)

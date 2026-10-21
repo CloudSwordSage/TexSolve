@@ -50,3 +50,15 @@ add_test(NAME repl_line_editor_tests COMMAND texsolve_repl_line_editor_tests)
 
 add_test(NAME documentation_traceability
   COMMAND ${CMAKE_COMMAND} -DSOURCE_DIR=${PROJECT_SOURCE_DIR} -P ${CMAKE_CURRENT_SOURCE_DIR}/check_docs.cmake)
+
+if(TEXSOLVE_BUILD_MCP)
+  add_executable(texsolve_mcp_tests mcp_tests.cpp)
+  target_link_libraries(texsolve_mcp_tests PRIVATE texsolve_mcp_core)
+  target_compile_options(texsolve_mcp_tests PRIVATE -Wall -Wextra -Wpedantic)
+  add_test(NAME mcp_protocol_tests COMMAND texsolve_mcp_tests $<TARGET_FILE:texsolve_mcp>)
+  add_test(NAME mcp_dependency_check
+    COMMAND ${CMAKE_COMMAND}
+      "-DOBJDUMP=${CMAKE_OBJDUMP}"
+      "-DEXE=$<TARGET_FILE:texsolve_mcp>"
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/check_mcp_deps.cmake)
+endif()

@@ -48,6 +48,7 @@ runs:
 
         files=(
           package/bin/texsolve.exe
+          package/bin/texsolve-mcp.exe
           package/bin/texsolve.dll
         )
 

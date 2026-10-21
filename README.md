@@ -7,7 +7,7 @@ TexSolve 是一个面向 Windows x64 的 LaTeX 数学表达式计算引擎，提
 - 当前版本：`0.1.0`
 - 当前 ABI：`1`
 - 当前支持环境：Windows x64 + MSYS2 UCRT64 + GCC C++20 + Ninja
-- 当前交付形态：`texsolve.dll` / `libtexsolve_static.a` / `texsolve.exe`
+- 当前交付形态：`texsolve.dll` / `libtexsolve_static.a` / `texsolve.exe` / `texsolve-mcp.exe`
 
 ## 功能演示
 
@@ -73,6 +73,7 @@ $>
 - 通过 `context` 保存变量、函数、默认精度与后端偏好
 - 提供稳定的 C ABI，供外部程序链接 shared/static 库
 - 提供 CLI 和 REPL，便于脚本调用和交互式计算
+- 提供 `texsolve-mcp.exe`，供支持 MCP 的 Agent 通过 stdio 直接调用
 
 当前设计范围覆盖：
 
@@ -119,6 +120,23 @@ ctest --test-dir build_gcc --output-on-failure
 ```bash
 cmake --install build_gcc --prefix build_gcc/install
 ```
+
+## MCP Server
+
+`texsolve-mcp.exe` 通过 stdio 提供 MCP `2025-11-25` 服务，静态链接数学引擎，不依赖 `texsolve.dll`。客户端配置示例：
+
+```json
+{
+  "mcpServers": {
+    "texsolve": {
+      "command": "C:\\Program Files\\TexSolve\\bin\\texsolve-mcp.exe",
+      "args": []
+    }
+  }
+}
+```
+
+提供 15 个工具（求值、化简、展开、因式分解、方程、微积分、极限、求和/乘积、线性代数、优化、ODE、定义与 Context 管理）、6 个文档资源和 3 个提示词模板。完整说明见 [docs/mcp.md](docs/mcp.md)。
 
 ## CLI 用法
 
