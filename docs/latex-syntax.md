@@ -114,6 +114,7 @@ integer       = digit { digit } ;
 | 导数 | `\frac{d}{dx}{x^2}`, `\frac{d^2}{dx^2}{x^3}` | `\frac{d^2}{dx}{x}` |
 | 偏导 | `\frac{\partial}{\partial x}{xy}`, `\frac{\partial^2}{\partial x \partial y}{x^2 y^3}` | `\frac{\partial}{dx}{xy}` |
 | 不定积分 | `\int x^2\,dx` | `\int x^2` |
+| 指数积分 | `\int e^x\,dx`, `\int e^{2x}\,dx`, `\int \exp{x}\,dx` | `\int e^{x^2}\,dx`（无初等原函数时拒绝） |
 | 定积分 | `\int_{0}^{1}x^2\,dx` | `\int_{0}x\,dx` |
 | 多重积分 | `\iint_{0}^{1}xy\,dx\,dy` | `\iiint xyz\,dx\,dy\,dz` |
 | 极限 | `\lim_{x\to 0}\frac{\sin{x}}{x}`, `\lim_{x \to \infty}\frac{1}{x}` | `\lim_{x=0}x` |

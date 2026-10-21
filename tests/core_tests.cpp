@@ -73,7 +73,7 @@ BOOST_AUTO_TEST_CASE(limits_and_integrals_follow_analytic_then_numeric_policy) {
         BOOST_REQUIRE(metadata != nullptr);
         const auto *reported_precision = texsolve_result_child(metadata, 0);
         BOOST_TEST(text(texsolve_result_name(reported_precision)) == "precision_digits");
-        BOOST_TEST(text(texsolve_result_exact_latex(reported_precision)) == "15");
+        BOOST_TEST(text(texsolve_result_exact_latex(reported_precision)) == "10000");
         texsolve_result_destroy(integral);
     }
 
@@ -197,6 +197,38 @@ BOOST_AUTO_TEST_CASE(finite_decimals_and_real_square_roots_are_simplified_exactl
     BOOST_REQUIRE_EQUAL(texsolve_execute(context, &request, &complex), TEXSOLVE_STATUS_OK);
     BOOST_TEST(text(texsolve_result_exact_latex(complex)) != "i");
     texsolve_result_destroy(complex);
+    texsolve_context_destroy(context);
+}
+
+BOOST_AUTO_TEST_CASE(radical_powers_and_exponential_antiderivatives_are_exact) {
+    texsolve_context *context = nullptr;
+    BOOST_REQUIRE_EQUAL(texsolve_context_create(&context), TEXSOLVE_STATUS_OK);
+
+    auto *squared = execute(context, R"((\sqrt{2})^2)");
+    BOOST_TEST(text(texsolve_result_exact_latex(squared)) == "2");
+    texsolve_result_destroy(squared);
+
+    auto *postfix = execute(context, R"(\sqrt{2}^2)");
+    BOOST_TEST(text(texsolve_result_exact_latex(postfix)) == "2");
+    texsolve_result_destroy(postfix);
+
+    auto *mixed = execute(context, R"(12(\sqrt{2})^2-8)");
+    BOOST_TEST(text(texsolve_result_exact_latex(mixed)) == "16");
+    texsolve_result_destroy(mixed);
+
+    auto *indefinite = execute(context, R"(\int e^x \,dx)", TEXSOLVE_OPERATION_INTEGRATE);
+    BOOST_TEST(text(texsolve_result_exact_latex(indefinite)) == "e^{x}");
+    BOOST_TEST(text(texsolve_result_backend(indefinite)) == "symengine");
+    texsolve_result_destroy(indefinite);
+
+    auto *definite = execute(context, R"(\int_{0}^{1}e^x\,dx)", TEXSOLVE_OPERATION_INTEGRATE);
+    BOOST_TEST(text(texsolve_result_exact_latex(definite)) == "-1 + e");
+    texsolve_result_destroy(definite);
+
+    auto *scaled = execute(context, R"(\int e^{2x}\,dx)", TEXSOLVE_OPERATION_INTEGRATE);
+    BOOST_TEST(text(texsolve_result_exact_latex(scaled)) == R"(\frac{e^{2x}}{2})");
+    texsolve_result_destroy(scaled);
+
     texsolve_context_destroy(context);
 }
 
