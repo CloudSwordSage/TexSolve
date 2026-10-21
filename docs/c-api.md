@@ -152,7 +152,7 @@ typedef struct texsolve_diagnostic {
 - 数值积分结果为名为 `value` 的标量节点；误差与精度通过 metadata 读取。
 - `OPTIMUM` 的 child 固定为 `variables`（`MAPPING`）和 `objective`（标量）；迭代、收敛和终止信息只放 metadata。
 - `TRAJECTORY` 的 child 只含 `SAMPLE`；每个 sample 的 child 固定为 `t` 与按状态声明顺序排列的具名标量。
-- 每次公开 operation 返回的顶层数值结果必须由 `texsolve_result_metadata` 返回唯一 `METADATA`；只有确实使用不同后端或精度独立计算的子结果才有自己的 metadata。普通矩阵元素、复数分量、ROOT.value 和轨迹 sample 继承最近祖先 metadata，不重复存储。metadata 不计入 `texsolve_result_child_count`，其中必含 `precision_digits`（`INTEGER`）；存在可靠估计时含 `error_estimate`（`REAL`），否则省略。实际后端只通过 `texsolve_result_backend` 获取；子节点继承最近祖先的非空 backend accessor 值。`ROOT` metadata 另可含误差；`OPTIMUM` 另含 `iterations`（`INTEGER`）、`converged`（`BOOLEAN`）、`termination_reason`（`SYMBOLIC`）；`TRAJECTORY` 另含 `steps`（`INTEGER`）和 `termination_reason`（`SYMBOLIC`）。
+- 每次公开 operation 返回的顶层数值结果必须由 `texsolve_result_metadata` 返回唯一 `METADATA`；只有确实使用不同后端或精度独立计算的子结果才有自己的 metadata。普通矩阵元素、复数分量、ROOT.value 和轨迹 sample 继承最近祖先 metadata，不重复存储。metadata 不计入 `texsolve_result_child_count`，其中必含 `precision_digits`（`INTEGER`）；`precision_digits` 报告本次请求的精度，数值后端实际有效位数受 double 精度限制。存在可靠估计时含 `error_estimate`（`REAL`），否则省略。实际后端只通过 `texsolve_result_backend` 获取；子节点继承最近祖先的非空 backend accessor 值。`ROOT` metadata 另可含误差；`OPTIMUM` 另含 `iterations`（`INTEGER`）、`converged`（`BOOLEAN`）、`termination_reason`（`SYMBOLIC`）；`TRAJECTORY` 另含 `steps`（`INTEGER`）和 `termination_reason`（`SYMBOLIC`）。
 - `termination_reason` 的精确文本只允许 `converged`、`max_iterations`、`deadline`、`resource_limit`、`numerical_failure`、`user_stop`、`backend_failure`；无法精确映射的后端状态统一为 `backend_failure`，原始后端信息仅写诊断 message。
 - 所有数值 metadata 的整数使用 `INTEGER`，布尔使用 `BOOLEAN`，状态词和定义域使用 `SYMBOLIC`；状态词的 exact text 取本节固定词，定义域的 exact text 必须是可编译的 LaTeX。新 metadata 只能追加具名子节点；调用方必须按 name 查找而非依赖位置。
 

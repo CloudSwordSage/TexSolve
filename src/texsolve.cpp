@@ -773,6 +773,7 @@ texsolve_status TEXSOLVE_CALL texsolve_execute(
             operation == TEXSOLVE_OPERATION_OPTIMIZE || operation == TEXSOLVE_OPERATION_ODE_IVP) {
             auto solved = texsolve::solve_problem(parsed.root, operation, bindings,
                                                    effective.max_iterations, remaining_deadline(),
+                                                   precision,
                                                    effective.linear_algebra_backend,
                                                    effective.optimization_backend,
                                                    optimization_kind, residual_nodes,

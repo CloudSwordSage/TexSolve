@@ -46,6 +46,7 @@
 #include <cmath>
 #include <complex>
 #include <iomanip>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <sstream>
@@ -59,33 +60,34 @@ namespace {
 using SymEngine::Basic;
 using SymEngine::RCP;
 
-std::string number(double value) {
+std::string number(double value, uint32_t precision) {
     std::ostringstream stream;
-    stream << std::setprecision(15) << value;
+    stream << std::setprecision(
+        std::min<uint32_t>(precision, std::numeric_limits<double>::max_digits10)) << value;
     return stream.str();
 }
 
-SolverNode scalar(std::string name, double value) {
+SolverNode scalar(std::string name, double value, uint32_t precision) {
     SolverNode result;
     result.kind = std::abs(value - std::round(value)) < 1e-12 ? TEXSOLVE_RESULT_INTEGER : TEXSOLVE_RESULT_REAL;
     result.name = std::move(name);
-    result.exact = number(value);
+    result.exact = number(value, precision);
     result.approximation = result.exact;
     return result;
 }
 
-SolverNode complex_scalar(std::string name, double real, double imag) {
-    if (std::abs(imag) < 1e-12) return scalar(std::move(name), real);
+SolverNode complex_scalar(std::string name, double real, double imag, uint32_t precision) {
+    if (std::abs(imag) < 1e-12) return scalar(std::move(name), real, precision);
     SolverNode result;
     result.kind = TEXSOLVE_RESULT_COMPLEX;
     result.name = std::move(name);
-    result.exact = number(real) + (imag < 0 ? "" : "+") + number(imag) + "i";
-    result.children.push_back(scalar("real", real));
-    result.children.push_back(scalar("imag", imag));
+    result.exact = number(real, precision) + (imag < 0 ? "" : "+") + number(imag, precision) + "i";
+    result.children.push_back(scalar("real", real, precision));
+    result.children.push_back(scalar("imag", imag, precision));
     return result;
 }
 
-SolverNode basic_scalar(std::string name, const Basic &value) {
+SolverNode basic_scalar(std::string name, const Basic &value, uint32_t precision) {
     SolverNode result;
     result.name = std::move(name);
     result.exact = SymEngine::latex(value);
@@ -94,11 +96,11 @@ SolverNode basic_scalar(std::string name, const Basic &value) {
     else if (SymEngine::is_a_Complex(value)) {
         result.kind = TEXSOLVE_RESULT_COMPLEX;
         const auto &complex = SymEngine::down_cast<const SymEngine::ComplexBase &>(value);
-        result.children.push_back(basic_scalar("real", *complex.real_part()));
-        result.children.push_back(basic_scalar("imag", *complex.imaginary_part()));
+        result.children.push_back(basic_scalar("real", *complex.real_part(), precision));
+        result.children.push_back(basic_scalar("imag", *complex.imaginary_part(), precision));
     } else result.kind = SymEngine::is_a_Number(value) ? TEXSOLVE_RESULT_REAL : TEXSOLVE_RESULT_SYMBOLIC;
     try {
-        result.approximation = number(SymEngine::eval_double(value));
+        result.approximation = number(SymEngine::eval_double(value), precision);
     } catch (...) {
     }
     return result;
@@ -305,7 +307,7 @@ SymEngine::DenseMatrix symbolic_matrix(const Node &node) {
     throw std::invalid_argument("unsupported matrix expression");
 }
 
-SolverNode matrix_node(const SymEngine::DenseMatrix &matrix) {
+SolverNode matrix_node(const SymEngine::DenseMatrix &matrix, uint32_t precision) {
     SolverNode result;
     result.kind = TEXSOLVE_RESULT_MATRIX;
     result.backend = "eigen";
@@ -313,29 +315,29 @@ SolverNode matrix_node(const SymEngine::DenseMatrix &matrix) {
         SolverNode row_node;
         row_node.kind = TEXSOLVE_RESULT_LIST;
         for (unsigned col = 0; col < matrix.ncols(); ++col) {
-            row_node.children.push_back(basic_scalar({}, *matrix.get(row, col)));
+            row_node.children.push_back(basic_scalar({}, *matrix.get(row, col), precision));
         }
         result.children.push_back(std::move(row_node));
     }
-    result.metadata.push_back(integer_node("precision_digits", 15));
+    result.metadata.push_back(integer_node("precision_digits", precision));
     return result;
 }
 
-SolverNode matrix_node(const Eigen::MatrixXd &matrix) {
+SolverNode matrix_node(const Eigen::MatrixXd &matrix, uint32_t precision) {
     SolverNode result;
     result.kind = TEXSOLVE_RESULT_MATRIX;
     result.backend = "eigen";
     for (Eigen::Index row = 0; row < matrix.rows(); ++row) {
         SolverNode row_node;
         row_node.kind = TEXSOLVE_RESULT_LIST;
-        for (Eigen::Index col = 0; col < matrix.cols(); ++col) row_node.children.push_back(scalar({}, matrix(row, col)));
+        for (Eigen::Index col = 0; col < matrix.cols(); ++col) row_node.children.push_back(scalar({}, matrix(row, col), precision));
         result.children.push_back(std::move(row_node));
     }
-    result.metadata.push_back(integer_node("precision_digits", 15));
+    result.metadata.push_back(integer_node("precision_digits", precision));
     return result;
 }
 
-SolverOutput solve_linear(const Node &root, uint32_t deadline_ms) {
+SolverOutput solve_linear(const Node &root, uint32_t deadline_ms, uint32_t precision) {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(deadline_ms);
     const auto deadline_exceeded = [&] {
         return std::chrono::steady_clock::now() >= deadline;
@@ -343,7 +345,7 @@ SolverOutput solve_linear(const Node &root, uint32_t deadline_ms) {
     try {
         if (root.kind == NodeKind::Matrix || root.kind == NodeKind::Binary) {
             SolverOutput output;
-            output.root = matrix_node(symbolic_matrix(root));
+            output.root = matrix_node(symbolic_matrix(root), precision);
             return output;
         }
         if (root.kind != NodeKind::Call || root.children.size() != 1) {
@@ -355,7 +357,7 @@ SolverOutput solve_linear(const Node &root, uint32_t deadline_ms) {
             const auto matrix = symbolic_matrix(root.children.front());
             if (!matrix.is_square()) return failure(TEXSOLVE_STATUS_SEMANTIC_ERROR,
                 TEXSOLVE_DIAGNOSTIC_DIMENSION_MISMATCH, "determinant requires a square matrix");
-            output.root = basic_scalar({}, *matrix.det());
+            output.root = basic_scalar({}, *matrix.det(), precision);
             output.root.backend = "eigen";
         } else if (root.text == "rank") {
             const auto matrix = symbolic_matrix(root.children.front());
@@ -369,7 +371,7 @@ SolverOutput solve_linear(const Node &root, uint32_t deadline_ms) {
             }
             SymEngine::DenseMatrix inverse(matrix.nrows(), matrix.ncols());
             matrix.inv(inverse);
-            output.root = matrix_node(inverse);
+            output.root = matrix_node(inverse, precision);
         } else if (root.text == "eigenvalues") {
             output.root.kind = TEXSOLVE_RESULT_LIST;
             if (contains_free_symbol(root.children.front())) {
@@ -394,7 +396,7 @@ SolverOutput solve_linear(const Node &root, uint32_t deadline_ms) {
                             "exact symbolic eigenvalues currently require a 2x2 or diagonal matrix");
                     }
                     for (unsigned index = 0; index < matrix.nrows(); ++index) {
-                        output.root.children.push_back(basic_scalar({}, *matrix.get(index, index)));
+                        output.root.children.push_back(basic_scalar({}, *matrix.get(index, index), precision));
                     }
                 } else {
                     const auto trace = SymEngine::add(matrix.get(0, 0), matrix.get(1, 1));
@@ -403,9 +405,9 @@ SolverOutput solve_linear(const Node &root, uint32_t deadline_ms) {
                         SymEngine::mul(SymEngine::integer(4), matrix.det()));
                     const auto radical = SymEngine::sqrt(discriminant);
                     output.root.children.push_back(basic_scalar({}, *SymEngine::div(
-                        SymEngine::sub(trace, radical), SymEngine::integer(2))));
+                        SymEngine::sub(trace, radical), SymEngine::integer(2)), precision));
                     output.root.children.push_back(basic_scalar({}, *SymEngine::div(
-                        SymEngine::add(trace, radical), SymEngine::integer(2))));
+                        SymEngine::add(trace, radical), SymEngine::integer(2)), precision));
                 }
                 if (deadline_exceeded()) return failure(TEXSOLVE_STATUS_DEADLINE_EXCEEDED,
                     TEXSOLVE_DIAGNOSTIC_DEADLINE, "symbolic eigenvalue deadline exceeded");
@@ -417,7 +419,7 @@ SolverOutput solve_linear(const Node &root, uint32_t deadline_ms) {
                 Eigen::EigenSolver<Eigen::MatrixXd> eigen(matrix, false);
                 for (Eigen::Index index = 0; index < eigen.eigenvalues().size(); ++index) {
                     const auto value = eigen.eigenvalues()[index];
-                    output.root.children.push_back(complex_scalar({}, value.real(), value.imag()));
+                    output.root.children.push_back(complex_scalar({}, value.real(), value.imag(), precision));
                 }
             }
         } else if (root.text == "eigenvectors") {
@@ -433,7 +435,8 @@ SolverOutput solve_linear(const Node &root, uint32_t deadline_ms) {
                 SolverNode row_node;
                 row_node.kind = TEXSOLVE_RESULT_LIST;
                 for (Eigen::Index col = 0; col < vectors.cols(); ++col) {
-                    row_node.children.push_back(complex_scalar({}, vectors(row, col).real(), vectors(row, col).imag()));
+                    row_node.children.push_back(complex_scalar(
+                        {}, vectors(row, col).real(), vectors(row, col).imag(), precision));
                 }
                 complex_matrix.children.push_back(std::move(row_node));
             }
@@ -442,14 +445,14 @@ SolverOutput solve_linear(const Node &root, uint32_t deadline_ms) {
             return failure(TEXSOLVE_STATUS_BACKEND_UNSUPPORTED, TEXSOLVE_DIAGNOSTIC_BACKEND_CAPABILITY,
                            "unsupported linear algebra operation");
         }
-        if (output.root.metadata.empty()) output.root.metadata.push_back(integer_node("precision_digits", 15));
+        if (output.root.metadata.empty()) output.root.metadata.push_back(integer_node("precision_digits", precision));
         return output;
     } catch (const std::exception &error) {
         return failure(TEXSOLVE_STATUS_BACKEND_UNSUPPORTED, TEXSOLVE_DIAGNOSTIC_BACKEND_CAPABILITY, error.what());
     }
 }
 
-SolverOutput solve_linear_armadillo(const Node &root) {
+SolverOutput solve_linear_armadillo(const Node &root, uint32_t precision) {
     try {
         const Node *input = &root;
         if (root.kind == NodeKind::Call && root.children.size() == 1) input = &root.children.front();
@@ -458,9 +461,9 @@ SolverOutput solve_linear_armadillo(const Node &root) {
                          static_cast<arma::uword>(eigen.cols()));
         SolverOutput output;
         if (root.kind == NodeKind::Matrix || root.kind == NodeKind::Binary) {
-            output.root = matrix_node(eigen);
+            output.root = matrix_node(eigen, precision);
         } else if (root.text == "det") {
-            output.root = scalar({}, arma::det(matrix));
+            output.root = scalar({}, arma::det(matrix), precision);
         } else if (root.text == "rank") {
             output.root = integer_node({}, static_cast<long>(arma::rank(matrix)));
         } else if (root.text == "inv") {
@@ -471,7 +474,7 @@ SolverOutput solve_linear_armadillo(const Node &root) {
             for (arma::uword row = 0; row < inverse.n_rows; ++row) {
                 for (arma::uword col = 0; col < inverse.n_cols; ++col) converted(row, col) = inverse(row, col);
             }
-            output.root = matrix_node(converted);
+            output.root = matrix_node(converted, precision);
         } else if (root.text == "eigenvalues" || root.text == "eigenvectors") {
             arma::cx_vec values;
             arma::cx_mat vectors;
@@ -480,7 +483,7 @@ SolverOutput solve_linear_armadillo(const Node &root) {
             if (root.text == "eigenvalues") {
                 output.root.kind = TEXSOLVE_RESULT_LIST;
                 for (const auto &value : values) {
-                    output.root.children.push_back(complex_scalar({}, value.real(), value.imag()));
+                    output.root.children.push_back(complex_scalar({}, value.real(), value.imag(), precision));
                 }
             } else {
                 output.root.kind = TEXSOLVE_RESULT_MATRIX;
@@ -488,7 +491,8 @@ SolverOutput solve_linear_armadillo(const Node &root) {
                     SolverNode row_node;
                     row_node.kind = TEXSOLVE_RESULT_LIST;
                     for (arma::uword col = 0; col < vectors.n_cols; ++col) {
-                        row_node.children.push_back(complex_scalar({}, vectors(row, col).real(), vectors(row, col).imag()));
+                        row_node.children.push_back(complex_scalar(
+                            {}, vectors(row, col).real(), vectors(row, col).imag(), precision));
                     }
                     output.root.children.push_back(std::move(row_node));
                 }
@@ -498,7 +502,7 @@ SolverOutput solve_linear_armadillo(const Node &root) {
                            "unsupported Armadillo linear algebra operation");
         }
         output.root.backend = "armadillo";
-        if (output.root.metadata.empty()) output.root.metadata.push_back(integer_node("precision_digits", 15));
+        if (output.root.metadata.empty()) output.root.metadata.push_back(integer_node("precision_digits", precision));
         return output;
     } catch (const std::exception &error) {
         return failure(TEXSOLVE_STATUS_BACKEND_UNSUPPORTED, TEXSOLVE_DIAGNOSTIC_BACKEND_CAPABILITY, error.what());
@@ -537,7 +541,7 @@ bool is_sine_of(const Node &node, std::string_view variable) {
 }
 
 SolverOutput solve_equation(const Node &root, const std::map<std::string, Node> &bindings,
-                            uint32_t max_iterations, uint32_t deadline_ms) {
+                            uint32_t max_iterations, uint32_t deadline_ms, uint32_t precision) {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(deadline_ms);
     if (root.kind == NodeKind::Relation && root.text == "cases") {
         std::vector<std::string> symbols;
@@ -570,9 +574,9 @@ SolverOutput solve_equation(const Node &root, const std::map<std::string, Node> 
             output.root.kind = TEXSOLVE_RESULT_MAPPING;
             output.root.backend = "eigen";
             for (std::size_t index = 0; index < symbols.size(); ++index) {
-                output.root.children.push_back(scalar(symbols[index], solution(static_cast<Eigen::Index>(index))));
+                output.root.children.push_back(scalar(symbols[index], solution(static_cast<Eigen::Index>(index)), precision));
             }
-            output.root.metadata.push_back(integer_node("precision_digits", 15));
+            output.root.metadata.push_back(integer_node("precision_digits", precision));
             return output;
         } catch (const std::exception &error) {
             return failure(TEXSOLVE_STATUS_BACKEND_UNSUPPORTED, TEXSOLVE_DIAGNOSTIC_BACKEND_CAPABILITY, error.what());
@@ -609,7 +613,7 @@ SolverOutput solve_equation(const Node &root, const std::map<std::string, Node> 
                     root_node.children.push_back(exact_scalar("search_kind", "analytic"));
                     output.root.children.push_back(std::move(root_node));
                 }
-                output.root.metadata.push_back(integer_node("precision_digits", 15));
+                output.root.metadata.push_back(integer_node("precision_digits", precision));
                 output.root.metadata.push_back(exact_scalar(
                     "domain", symbols.front() + " \\in \\mathbb{Z}_{>0}"));
                 return output;
@@ -648,7 +652,7 @@ SolverOutput solve_equation(const Node &root, const std::map<std::string, Node> 
             root_node.children.push_back(integer_node("multiplicity", 1));
             root_node.children.push_back(exact_scalar("search_kind", "analytic"));
             output.root.children.push_back(std::move(root_node));
-            output.root.metadata.push_back(integer_node("precision_digits", 15));
+            output.root.metadata.push_back(integer_node("precision_digits", precision));
             output.root.metadata.push_back(exact_scalar(
                 "domain", parameter + " \\in \\mathbb{Z}"));
             return output;
@@ -729,13 +733,13 @@ SolverOutput solve_equation(const Node &root, const std::map<std::string, Node> 
             output.root.backend = "symengine";
             SolverNode root_node;
             root_node.kind = TEXSOLVE_RESULT_ROOT;
-            auto family = basic_scalar("value", *solutions);
+            auto family = basic_scalar("value", *solutions, precision);
             family.exact = normalized_set_latex(*solutions);
             root_node.children.push_back(std::move(family));
             root_node.children.push_back(integer_node("multiplicity", 1));
             root_node.children.push_back(exact_scalar("search_kind", "analytic"));
             output.root.children.push_back(std::move(root_node));
-            output.root.metadata.push_back(integer_node("precision_digits", 15));
+            output.root.metadata.push_back(integer_node("precision_digits", precision));
             output.root.metadata.push_back(exact_scalar("domain", R"(n \in \mathbb{Z})"));
             return output;
         }
@@ -743,7 +747,7 @@ SolverOutput solve_equation(const Node &root, const std::map<std::string, Node> 
             SolverOutput output;
             output.root.kind = TEXSOLVE_RESULT_ROOT_SET;
             output.root.backend = "symengine";
-            output.root.metadata.push_back(integer_node("precision_digits", 15));
+            output.root.metadata.push_back(integer_node("precision_digits", precision));
             return output;
         }
         if (values.empty()) {
@@ -811,13 +815,13 @@ SolverOutput solve_equation(const Node &root, const std::map<std::string, Node> 
                 }
                 multiplicity = std::max<long>(1, multiplicity);
             }
-            auto value_node = basic_scalar("value", *value);
+            auto value_node = basic_scalar("value", *value, precision);
             root_node.children.push_back(std::move(value_node));
             root_node.children.push_back(integer_node("multiplicity", multiplicity));
             root_node.children.push_back(exact_scalar("search_kind", local ? "local" : "analytic"));
             output.root.children.push_back(std::move(root_node));
         }
-        output.root.metadata.push_back(integer_node("precision_digits", 15));
+        output.root.metadata.push_back(integer_node("precision_digits", precision));
         return output;
     } catch (const std::exception &error) {
         return failure(TEXSOLVE_STATUS_NO_ANALYTIC_SOLUTION, TEXSOLVE_DIAGNOSTIC_BACKEND_CAPABILITY, error.what());
@@ -851,7 +855,7 @@ double objective_callback(unsigned n, const double *values, double *, void *raw)
 SolverOutput solve_optimization(const Node &root, const std::map<std::string, Node> &bindings,
                                 const std::map<std::string, Node> &lower_bounds,
                                 const std::map<std::string, Node> &upper_bounds,
-                                uint32_t max_iterations, uint32_t deadline_ms) {
+                                uint32_t max_iterations, uint32_t deadline_ms, uint32_t precision) {
     if (root.kind != NodeKind::Optimization || root.children.size() < 2) return failure(
         TEXSOLVE_STATUS_SEMANTIC_ERROR, TEXSOLVE_DIAGNOSTIC_INCOMPLETE_PROBLEM, "optimization problem is incomplete");
     const auto objective_position = std::find_if(root.children.begin(), root.children.end(), [](const Node &node) {
@@ -909,7 +913,12 @@ SolverOutput solve_optimization(const Node &root, const std::map<std::string, No
     }
     nlopt_set_maxeval(optimizer, static_cast<int>(std::min<uint32_t>(max_iterations, 1000000)));
     nlopt_set_maxtime(optimizer, static_cast<double>(deadline_ms) / 1000.0);
-    nlopt_set_xtol_rel(optimizer, 1e-10);
+    // Double-precision optimizers cannot resolve more than ~12 significant
+    // digits; keep the relative tolerance inside that range instead of a fixed
+    // 1e-10 that ignored the requested precision.
+    const double xtol = std::max(
+        1e-12, std::pow(10.0, -static_cast<double>(std::min<uint32_t>(precision, 12))));
+    nlopt_set_xtol_rel(optimizer, xtol);
     double optimum_value = 0.0;
     const nlopt_result status = nlopt_optimize(optimizer, values.data(), &optimum_value);
     const bool callback_failed = data.failed || std::any_of(constraints.begin(), constraints.end(), [](const auto &item) {
@@ -930,13 +939,13 @@ SolverOutput solve_optimization(const Node &root, const std::map<std::string, No
     SolverNode variables;
     variables.kind = TEXSOLVE_RESULT_MAPPING;
     variables.name = "variables";
-    for (std::size_t index = 0; index < variable_count; ++index) variables.children.push_back(scalar(root.children[index].text, values[index]));
+    for (std::size_t index = 0; index < variable_count; ++index) variables.children.push_back(scalar(root.children[index].text, values[index], precision));
     output.root.children.push_back(std::move(variables));
-    output.root.children.push_back(scalar("objective", optimum_value));
+    output.root.children.push_back(scalar("objective", optimum_value, precision));
     output.root.metadata.push_back(integer_node("iterations", data.evaluations));
     output.root.metadata.push_back(boolean_node("converged", true));
     output.root.metadata.push_back(exact_scalar("termination_reason", "converged"));
-    output.root.metadata.push_back(integer_node("precision_digits", 15));
+    output.root.metadata.push_back(integer_node("precision_digits", precision));
     return output;
 }
 
@@ -978,7 +987,7 @@ struct CeresResidualData final : ceres::FirstOrderFunction {
 
 SolverOutput solve_least_squares(const Node &root, const std::map<std::string, Node> &bindings,
                                  const std::vector<Node> &residuals, uint32_t max_iterations,
-                                 uint32_t deadline_ms) {
+                                 uint32_t deadline_ms, uint32_t precision) {
     const auto objective_position = std::find_if(root.children.begin(), root.children.end(), [](const Node &node) {
         return node.kind != NodeKind::Symbol;
     });
@@ -1003,6 +1012,11 @@ SolverOutput solve_least_squares(const Node &root, const std::map<std::string, N
     ceres::GradientProblemSolver::Options options;
     options.max_num_iterations = static_cast<int>(std::min<uint32_t>(max_iterations, 1000000));
     options.max_solver_time_in_seconds = static_cast<double>(deadline_ms) / 1000.0;
+    const double tolerance = std::max(
+        1e-14, std::pow(10.0, -static_cast<double>(std::min<uint32_t>(precision, 14))));
+    options.function_tolerance = tolerance;
+    options.gradient_tolerance = tolerance;
+    options.parameter_tolerance = tolerance;
     options.logging_type = ceres::SILENT;
     ceres::GradientProblemSolver::Summary summary;
     ceres::Solve(options, problem, values.data(), &summary);
@@ -1017,14 +1031,14 @@ SolverOutput solve_least_squares(const Node &root, const std::map<std::string, N
     variables.kind = TEXSOLVE_RESULT_MAPPING;
     variables.name = "variables";
     for (std::size_t index = 0; index < variable_count; ++index) {
-        variables.children.push_back(scalar(root.children[index].text, values[index]));
+        variables.children.push_back(scalar(root.children[index].text, values[index], precision));
     }
     output.root.children.push_back(std::move(variables));
-    output.root.children.push_back(scalar("objective", summary.final_cost));
+    output.root.children.push_back(scalar("objective", summary.final_cost, precision));
     output.root.metadata.push_back(integer_node("iterations", static_cast<long>(summary.iterations.size())));
     output.root.metadata.push_back(boolean_node("converged", true));
     output.root.metadata.push_back(exact_scalar("termination_reason", "converged"));
-    output.root.metadata.push_back(integer_node("precision_digits", 15));
+    output.root.metadata.push_back(integer_node("precision_digits", precision));
     return output;
 }
 
@@ -1052,7 +1066,8 @@ int ode_rhs(sunrealtype t, N_Vector y, N_Vector derivative, void *raw) noexcept 
     }
 }
 
-SolverOutput solve_ode(const Node &root, uint32_t max_iterations, uint32_t deadline_ms) {
+SolverOutput solve_ode(const Node &root, uint32_t max_iterations, uint32_t deadline_ms,
+                       uint32_t precision) {
     if (root.kind != NodeKind::Ode || root.children.size() < 4) return failure(
         TEXSOLVE_STATUS_SEMANTIC_ERROR, TEXSOLVE_DIAGNOSTIC_INCOMPLETE_PROBLEM, "ODE IVP is incomplete");
     std::vector<std::string> state_names;
@@ -1138,7 +1153,13 @@ SolverOutput solve_ode(const Node &root, uint32_t max_iterations, uint32_t deadl
         NV_Ith_S(vector, index) = initial_values[state_names[index]];
     }
     int flag = CVodeInit(memory, ode_rhs, t0, vector);
-    flag = flag < 0 ? flag : CVodeSStolerances(memory, 1e-9, 1e-11);
+    // Derive SUNDIALS tolerances from the requested precision, clamped to the
+    // double-precision limit; the previous fixed 1e-9 dominated high-precision
+    // requests.
+    const uint32_t tolerance_digits = std::min<uint32_t>(precision, 15);
+    const double rel_tolerance = std::pow(10.0, -static_cast<double>(tolerance_digits));
+    const double abs_tolerance = std::max(1e-16, rel_tolerance * 1e-2);
+    flag = flag < 0 ? flag : CVodeSStolerances(memory, rel_tolerance, abs_tolerance);
     flag = flag < 0 ? flag : CVodeSetUserData(memory, &data);
     flag = flag < 0 ? flag : CVodeSetNonlinearSolver(memory, nonlinear_solver);
     flag = flag < 0 ? flag : CVodeSetMaxNumSteps(memory, static_cast<long>(max_iterations));
@@ -1148,9 +1169,9 @@ SolverOutput solve_ode(const Node &root, uint32_t max_iterations, uint32_t deadl
     auto append_sample = [&](double t) {
         SolverNode sample;
         sample.kind = TEXSOLVE_RESULT_SAMPLE;
-        sample.children.push_back(scalar("t", t));
+        sample.children.push_back(scalar("t", t, precision));
         for (std::size_t index = 0; index < state_names.size(); ++index) {
-            sample.children.push_back(scalar(state_names[index], NV_Ith_S(vector, index)));
+            sample.children.push_back(scalar(state_names[index], NV_Ith_S(vector, index), precision));
         }
         output.root.children.push_back(std::move(sample));
     };
@@ -1184,7 +1205,7 @@ SolverOutput solve_ode(const Node &root, uint32_t max_iterations, uint32_t deadl
                                  "SUNDIALS integration failed");
     output.root.metadata.push_back(integer_node("steps", steps));
     output.root.metadata.push_back(exact_scalar("termination_reason", "converged"));
-    output.root.metadata.push_back(integer_node("precision_digits", 15));
+    output.root.metadata.push_back(integer_node("precision_digits", precision));
     return output;
 }
 
@@ -1193,16 +1214,18 @@ SolverOutput solve_ode(const Node &root, uint32_t max_iterations, uint32_t deadl
 SolverOutput solve_problem(const Node &root, int32_t operation,
                            const std::map<std::string, Node> &bindings,
                            uint32_t max_iterations, uint32_t deadline_ms,
+                           uint32_t precision_digits,
                            int32_t linear_backend, int32_t optimization_backend,
                            int32_t optimization_kind, const std::vector<Node> &residuals,
                            const std::map<std::string, Node> &lower_bounds,
                            const std::map<std::string, Node> &upper_bounds) {
     if (operation == TEXSOLVE_OPERATION_LINEAR_ALGEBRA) {
         return linear_backend == TEXSOLVE_LINEAR_ALGEBRA_ARMADILLO
-                   ? solve_linear_armadillo(root) : solve_linear(root, deadline_ms);
+                   ? solve_linear_armadillo(root, precision_digits)
+                   : solve_linear(root, deadline_ms, precision_digits);
     }
     if (operation == TEXSOLVE_OPERATION_SOLVE) {
-        return solve_equation(root, bindings, max_iterations, deadline_ms);
+        return solve_equation(root, bindings, max_iterations, deadline_ms, precision_digits);
     }
     if (operation == TEXSOLVE_OPERATION_OPTIMIZE) {
         if (optimization_backend == TEXSOLVE_OPTIMIZATION_CERES &&
@@ -1222,7 +1245,8 @@ SolverOutput solve_problem(const Node &root, int32_t operation,
             if (objective != root.children.end() && objective + 1 != root.children.end()) return failure(
                 TEXSOLVE_STATUS_BACKEND_UNSUPPORTED, TEXSOLVE_DIAGNOSTIC_BACKEND_CAPABILITY,
                 "Ceres least squares does not accept general relation constraints");
-            return solve_least_squares(root, bindings, residuals, max_iterations, deadline_ms);
+            return solve_least_squares(root, bindings, residuals, max_iterations, deadline_ms,
+                                       precision_digits);
         }
         if (optimization_kind == TEXSOLVE_OPTIMIZATION_KIND_LEAST_SQUARES) {
             Node nlopt_root = root;
@@ -1249,11 +1273,13 @@ SolverOutput solve_problem(const Node &root, int32_t operation,
             }
             *objective = std::move(sum);
             return solve_optimization(nlopt_root, bindings, lower_bounds, upper_bounds,
-                                      max_iterations, deadline_ms);
+                                      max_iterations, deadline_ms, precision_digits);
         }
-        return solve_optimization(root, bindings, lower_bounds, upper_bounds, max_iterations, deadline_ms);
+        return solve_optimization(root, bindings, lower_bounds, upper_bounds, max_iterations,
+                                  deadline_ms, precision_digits);
     }
-    if (operation == TEXSOLVE_OPERATION_ODE_IVP) return solve_ode(root, max_iterations, deadline_ms);
+    if (operation == TEXSOLVE_OPERATION_ODE_IVP)
+        return solve_ode(root, max_iterations, deadline_ms, precision_digits);
     return failure(TEXSOLVE_STATUS_BACKEND_UNSUPPORTED, TEXSOLVE_DIAGNOSTIC_BACKEND_CAPABILITY,
                    "unsupported solver operation");
 }

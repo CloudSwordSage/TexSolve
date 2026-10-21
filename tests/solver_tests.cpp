@@ -146,7 +146,7 @@ BOOST_AUTO_TEST_CASE(linear_algebra_returns_structured_results) {
     BOOST_REQUIRE_EQUAL(texsolve_execute(context, &precision_request, &precision_result), TEXSOLVE_STATUS_OK);
     const auto *precision = named_child(texsolve_result_metadata(precision_result), "precision_digits");
     BOOST_REQUIRE(precision != nullptr);
-    BOOST_TEST(text(texsolve_result_exact_latex(precision)) == "15");
+    BOOST_TEST(text(texsolve_result_exact_latex(precision)) == "10000");
     texsolve_result_destroy(precision_result);
 
     auto *complex_vectors = run(context,
