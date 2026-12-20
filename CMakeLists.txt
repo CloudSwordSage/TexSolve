@@ -15,8 +15,20 @@ option(TEXSOLVE_ENABLE_INSTALL "Generate TexSolve install rules" ON)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_C_STANDARD 11)
+set(CMAKE_C_STANDARD_REQUIRED ON)
+set(CMAKE_C_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 include(cmake/TexSolveDependencies.cmake)
+
+function(texsolve_enable_warnings target)
+  if(MSVC)
+    target_compile_options(${target} PRIVATE /W4 /utf-8)
+  else()
+    target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)
+  endif()
+endfunction()
 
 set(TEXSOLVE_TRANSLATIONS)
 foreach(_locale IN ITEMS en_US zh_CN)
@@ -31,16 +43,17 @@ foreach(_locale IN ITEMS en_US zh_CN)
 endforeach()
 add_custom_target(texsolve_translations ALL DEPENDS ${TEXSOLVE_TRANSLATIONS})
 
-add_library(texsolve_objects OBJECT src/texsolve.cpp src/parser.cpp src/evaluator.cpp src/solver.cpp src/i18n.cpp)
+add_library(texsolve_objects OBJECT
+  src/texsolve.cpp
+  src/parser.cpp
+  src/evaluator.cpp
+  src/solver.cpp
+  src/i18n.cpp)
 add_dependencies(texsolve_objects texsolve_translations)
 set_target_properties(texsolve_objects PROPERTIES POSITION_INDEPENDENT_CODE ON)
-target_include_directories(texsolve_objects
-  PUBLIC
-    "$<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>"
-    "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>"
-  PRIVATE "${PROJECT_SOURCE_DIR}/src")
+target_include_directories(texsolve_objects PRIVATE "${PROJECT_SOURCE_DIR}/include")
 target_link_libraries(texsolve_objects PRIVATE TexSolveThirdParty::all Intl::Intl)
-target_compile_options(texsolve_objects PRIVATE -Wall -Wextra -Wpedantic)
+texsolve_enable_warnings(texsolve_objects)
 target_compile_definitions(texsolve_objects PRIVATE TEXSOLVE_BUILDING_DLL)
 
 add_library(texsolve_shared SHARED $<TARGET_OBJECTS:texsolve_objects>)
@@ -49,8 +62,12 @@ add_library(TexSolve::shared ALIAS texsolve_shared)
 add_library(TexSolve::static ALIAS texsolve_static)
 set_target_properties(texsolve_shared PROPERTIES OUTPUT_NAME texsolve PREFIX "" EXPORT_NAME shared)
 set_target_properties(texsolve_static PROPERTIES OUTPUT_NAME texsolve_static EXPORT_NAME static)
-target_include_directories(texsolve_shared PUBLIC "$<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>" "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
-target_include_directories(texsolve_static PUBLIC "$<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>" "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
+target_include_directories(texsolve_shared PUBLIC
+  "$<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>"
+  "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
+target_include_directories(texsolve_static PUBLIC
+  "$<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>"
+  "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
 target_compile_definitions(texsolve_static INTERFACE TEXSOLVE_STATIC)
 target_link_libraries(texsolve_shared PRIVATE TexSolveThirdParty::all Intl::Intl)
 # Use the plain library name for the static target so a consumer that requests a
@@ -70,8 +87,8 @@ if(TEXSOLVE_BUILD_CLI)
   add_dependencies(texsolve_cli texsolve_translations)
   set_target_properties(texsolve_cli PROPERTIES OUTPUT_NAME texsolve)
   target_link_libraries(texsolve_cli PRIVATE TexSolve::shared TexSolveThirdParty::all Intl::Intl)
-  target_include_directories(texsolve_cli PRIVATE "${PROJECT_SOURCE_DIR}/src")
-  target_compile_options(texsolve_cli PRIVATE -Wall -Wextra -Wpedantic)
+  target_include_directories(texsolve_cli PRIVATE "${PROJECT_SOURCE_DIR}/include")
+  texsolve_enable_warnings(texsolve_cli)
 endif()
 
 if(TEXSOLVE_BUILD_MCP)
@@ -80,9 +97,9 @@ if(TEXSOLVE_BUILD_MCP)
     src/mcp/context_store.cpp
     src/mcp/tools.cpp
     src/mcp/server.cpp)
-  target_include_directories(texsolve_mcp_core PUBLIC "${PROJECT_SOURCE_DIR}/src")
+  target_include_directories(texsolve_mcp_core PUBLIC "${PROJECT_SOURCE_DIR}/include")
   target_link_libraries(texsolve_mcp_core PUBLIC TexSolve::static)
-  target_compile_options(texsolve_mcp_core PRIVATE -Wall -Wextra -Wpedantic)
+  texsolve_enable_warnings(texsolve_mcp_core)
   # Static runtime is an interface requirement: the MCP server must start on a
   # machine without the UCRT64 GCC runtime DLLs. Tests consume the same core and
   # are linked the same way so they validate the shipped binary.
@@ -94,7 +111,7 @@ if(TEXSOLVE_BUILD_MCP)
   add_executable(texsolve_mcp src/mcp/main.cpp)
   set_target_properties(texsolve_mcp PROPERTIES OUTPUT_NAME texsolve-mcp)
   target_link_libraries(texsolve_mcp PRIVATE texsolve_mcp_core)
-  target_compile_options(texsolve_mcp PRIVATE -Wall -Wextra -Wpedantic)
+  texsolve_enable_warnings(texsolve_mcp)
 endif()
 
 if(TEXSOLVE_BUILD_TESTS)
@@ -138,7 +155,14 @@ if(TEXSOLVE_ENABLE_INSTALL)
         DESTINATION ${CMAKE_INSTALL_BINDIR})
     endforeach()
   endif()
-  install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+  # Only include/common/ is part of the public header set. It is installed
+  # under include/texsolve/ so consumers include <texsolve/texsolve.h>.
+  install(DIRECTORY "${PROJECT_SOURCE_DIR}/include/common/"
+    DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/texsolve"
+    FILES_MATCHING
+    PATTERN "*.h"
+    PATTERN "*.hpp"
+    PATTERN "*.hxx")
   set(TEXSOLVE_ARCHIVE_FILENAMES)
   foreach(_archive IN LISTS TEXSOLVE_THIRD_PARTY_ARCHIVES)
     list(APPEND _texsolve_archive_sources "${TEXSOLVE_THIRD_PARTY_ROOT}/${_archive}")

@@ -100,25 +100,31 @@ $>
 ### 2. 配置
 
 ```bash
+cmake --preset gcc-release
+```
+
+也可以使用自定义构建目录：
+
+```bash
 cmake -G Ninja -S . -B build_gcc -DCMAKE_BUILD_TYPE=Release
 ```
 
 ### 3. 编译
 
 ```bash
-cmake --build build_gcc --parallel $(nproc)
+cmake --build --preset gcc-release --parallel "$(nproc)"
 ```
 
 ### 4. 运行测试
 
 ```bash
-ctest --test-dir build_gcc --output-on-failure
+ctest --preset gcc-release
 ```
 
 ### 5. 安装到本地前缀
 
 ```bash
-cmake --install build_gcc --prefix build_gcc/install
+cmake --install build/gcc-release --prefix build/gcc-release/install
 ```
 
 ## MCP Server
@@ -186,10 +192,10 @@ find_package(TexSolve 0.1 CONFIG REQUIRED)
 target_link_libraries(your_target PRIVATE TexSolve::static)
 ```
 
-公开头文件：
+公开头文件（源码树位于 `include/common/texsolve.h`，安装后位于 `include/texsolve/texsolve.h`）：
 
 ```text
-include/texsolve/texsolve.h
+#include <texsolve/texsolve.h>
 ```
 
 更完整的 ABI 约定见 [docs/c-api.md](docs/c-api.md)。
@@ -197,13 +203,14 @@ include/texsolve/texsolve.h
 ## 仓库结构
 
 ```text
-include/      公开头文件
-src/          核心实现与 CLI
-tests/        CTest 与 smoke tests
-cmake/        CMake 辅助模块与 package 配置
-docs/         需求、设计、构建、测试文档
-po/           本地化翻译文件
-third_party/  离线第三方依赖
+include/common/  公开头文件（安装到 include/texsolve/）
+include/texsolve/ 内部头文件（不安装）
+src/             核心实现、CLI 与 MCP
+tests/           CTest 与 smoke tests
+cmake/           CMake 辅助模块与 package 配置
+docs/            需求、设计、构建、测试文档
+po/              本地化翻译文件
+third_party/     离线第三方依赖
 ```
 
 ## 文档索引

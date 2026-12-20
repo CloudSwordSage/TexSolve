@@ -26,25 +26,27 @@
 ## 3. 拉起项目
 
 ```powershell
-bash -c 'cmake -G Ninja -S . -B build_gcc -DCMAKE_BUILD_TYPE=Release'
-bash -c 'cmake --build build_gcc --parallel $(nproc)'
-bash -c 'ctest --test-dir build_gcc --output-on-failure'
+bash -c 'cmake --preset gcc-release'
+bash -c 'cmake --build --preset gcc-release --parallel "$(nproc)"'
+bash -c 'ctest --preset gcc-release'
 ```
 
 如果你修改了安装或导出相关逻辑，再补一轮：
 
 ```powershell
-bash -c 'cmake --install build_gcc --prefix build_gcc/install'
-bash -c 'cmake -G Ninja -S tests/consumer -B build_consumer -DCMAKE_PREFIX_PATH="$PWD/build_gcc/install"'
+bash -c 'cmake --install build/gcc-release --prefix build/gcc-release/install'
+bash -c 'cmake -G Ninja -S tests/consumer -B build_consumer -DCMAKE_PREFIX_PATH="$PWD/build/gcc-release/install"'
 bash -c 'cmake --build build_consumer && ctest --test-dir build_consumer --output-on-failure'
 ```
+
+完整的构建选项、目录布局与格式化说明见 [docs/build.md](docs/build.md)。
 
 ## 4. 改动范围约束
 
 请按项目现状改，不要顺手乱扩：
 
-- 公开 ABI 只看 `include/texsolve/texsolve.h`
-- 内部实现主要在 `src/`
+- 公开 ABI 只看 `include/common/texsolve.h`（安装后为 `include/texsolve/texsolve.h`）
+- 内部头文件在 `include/texsolve/`，实现主要在 `src/`
 - 测试在 `tests/`
 - 设计与行为约束以 `docs/` 为准
 
@@ -67,8 +69,9 @@ bash -c 'cmake --build build_consumer && ctest --test-dir build_consumer --outpu
 ## 5. 代码风格
 
 - 使用 C++20
-- 公开头放 `include/`，实现放 `src/`
+- 公开头放 `include/common/`，内部头放 `include/texsolve/`，实现放 `src/`
 - 标准库/第三方头用 `<>`，项目头用 `""`
+- 提交前使用项目根目录的 `.clang-format` 格式化修改过的 C/C++ 文件
 - 不要引入没被明确需要的新依赖
 - 优先复用已有 helper、类型和模式
 - 修 Bug 时优先修根因，不要只补某一个调用点
@@ -125,7 +128,7 @@ PR 描述至少写清楚这 3 件事：
 - 
 
 ## Test
-- [ ] `cmake -G Ninja -S . -B build_gcc -DCMAKE_BUILD_TYPE=Release`
-- [ ] `cmake --build build_gcc --parallel $(nproc)`
-- [ ] `ctest --test-dir build_gcc --output-on-failure`
+- [ ] `cmake --preset gcc-release`
+- [ ] `cmake --build --preset gcc-release --parallel "$(nproc)"`
+- [ ] `ctest --preset gcc-release`
 ```

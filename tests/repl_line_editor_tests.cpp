@@ -1,4 +1,4 @@
-#include "repl_line_editor.hpp"
+#include "texsolve/repl_line_editor.hpp"
 
 #ifdef NDEBUG
 #undef NDEBUG

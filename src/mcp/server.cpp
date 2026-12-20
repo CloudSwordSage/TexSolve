@@ -1,4 +1,4 @@
-#include "mcp/server.hpp"
+#include "texsolve/mcp/server.hpp"
 
 #include <array>
 #include <cstdint>
@@ -6,90 +6,154 @@
 #include <string>
 #include <utility>
 
-#include <texsolve/texsolve.h>
+#include "common/texsolve.h"
 
-#include "mcp/tools.hpp"
+#include "texsolve/mcp/tools.hpp"
 
 namespace texsolve::mcp {
-namespace {
+    namespace {
 
-struct ProtocolSupport {
-    std::string_view version;
-};
+        struct ProtocolSupport {
+                std::string_view version;
+        };
 
-// Ordered newest first. Only versions with a complete implementation are
-// listed. 2026-07-28 is reserved for the stateless revision: adding it requires
-// implementing its stateless transport rules, so it must not be advertised
-// early.
-constexpr std::array<ProtocolSupport, 1> kSupportedProtocols{{
-    {"2025-11-25"},
-}};
+        // Ordered newest first. Only versions with a complete implementation
+        // are listed. 2026-07-28 is reserved for the stateless revision: adding
+        // it requires implementing its stateless transport rules, so it must
+        // not be advertised early.
+        constexpr std::array<ProtocolSupport, 1> kSupportedProtocols{
+            {
+             {"2025-11-25"},
+             }
+        };
+        constexpr std::size_t kMaxPromptArgumentBytes = 65536;
 
-Json make_response(const Json& id, Json result) {
-    Json response = Json::object();
-    response.set("jsonrpc", "2.0");
-    response.set("id", id);
-    response.set("result", std::move(result));
-    return response;
-}
+        std::string negotiate_protocol_version(const std::string & requested) {
+            const auto supported = McpServer::supported_protocol_versions();
+            if (supported.empty())
+                return requested;
+            for (const auto & version : supported) {
+                if (version == requested)
+                    return version;
+            }
+            return supported.front();
+        }
 
-Json make_error_response(
-    const Json& id, int code, std::string message, const Json* data = nullptr
-) {
-    Json response = Json::object();
-    response.set("jsonrpc", "2.0");
-    response.set("id", id);
-    Json error = Json::object();
-    error.set("code", code);
-    error.set("message", std::move(message));
-    if (data != nullptr)
-        error.set("data", *data);
-    response.set("error", std::move(error));
-    return response;
-}
+        Json server_capabilities() {
+            Json capabilities = Json::object();
+            // Only features implemented by this build are advertised. The
+            // server never emits list_changed or resource update notifications,
+            // so listChanged and subscribe are intentionally absent.
+            capabilities.set("tools", Json::object());
+            capabilities.set("resources", Json::object());
+            capabilities.set("prompts", Json::object());
+            return capabilities;
+        }
 
-bool require_params_object(const Json* params, const Json*& object, std::string& error) {
-    if (params == nullptr) {
-        error = "params object is required";
-        return false;
-    }
-    if (!params->is_object()) {
-        error = "params must be a JSON object";
-        return false;
-    }
-    object = params;
-    return true;
-}
+        Json server_info_json() {
+            Json server_info = Json::object();
+            server_info.set("name", "texsolve-mcp");
+            server_info.set("title", "TexSolve MCP Server");
+            server_info.set(
+                "version",
+                std::to_string(TEXSOLVE_VERSION_MAJOR) + "." +
+                    std::to_string(TEXSOLVE_VERSION_MINOR) + "." +
+                    std::to_string(TEXSOLVE_VERSION_PATCH)
+            );
+            server_info.set(
+                "description",
+                "LaTeX computer algebra engine with exact and approximate "
+                "results."
+            );
+            return server_info;
+        }
 
-Json make_text_content(const std::string& text) {
-    Json content = Json::object();
-    content.set("type", "text");
-    content.set("text", text);
-    return content;
-}
+        std::string server_instructions() {
+            return "TexSolve computes over LaTeX. Call tools with plain UTF-8 "
+                   "LaTeX "
+                   "strings, without "
+                   "$ or \\( \\) delimiters. Use texsolve_context to create a "
+                   "persistent context "
+                   "when you need variables or definitions to survive across "
+                   "calls; "
+                   "otherwise each "
+                   "call is stateless. Read texsolve://docs/latex-syntax for "
+                   "accepted "
+                   "notation.";
+        }
 
-// ---------------------------------------------------------------------------
-// Resources
-// ---------------------------------------------------------------------------
+        Json make_response(const Json & id, Json result) {
+            Json response = Json::object();
+            response.set("jsonrpc", "2.0");
+            response.set("id", id);
+            response.set("result", std::move(result));
+            return response;
+        }
 
-struct ResourceEntry {
-    std::string_view uri;
-    std::string_view name;
-    std::string_view title;
-    std::string_view description;
-    std::string_view mime_type;
-    std::string_view content;
-};
+        Json make_error_response(
+            const Json & id,
+            int code,
+            std::string message,
+            const Json * data = nullptr
+        ) {
+            Json response = Json::object();
+            response.set("jsonrpc", "2.0");
+            response.set("id", id);
+            Json error = Json::object();
+            error.set("code", code);
+            error.set("message", std::move(message));
+            if (data != nullptr)
+                error.set("data", *data);
+            response.set("error", std::move(error));
+            return response;
+        }
 
-const std::array<ResourceEntry, 6>& resource_catalog() {
-    static const std::array<ResourceEntry, 6> entries{{
-        {"texsolve://docs/overview",
-         "overview",
-         "TexSolve MCP server overview",
-         "Capabilities, transport, protocol version, and the tool "
-         "catalog.",
-         "text/markdown",
-         R"MD(# TexSolve MCP server
+        bool require_params_object(
+            const Json * params,
+            const Json *& object,
+            std::string & error
+        ) {
+            if (params == nullptr) {
+                error = "params object is required";
+                return false;
+            }
+            if (!params->is_object()) {
+                error = "params must be a JSON object";
+                return false;
+            }
+            object = params;
+            return true;
+        }
+
+        Json make_text_content(const std::string & text) {
+            Json content = Json::object();
+            content.set("type", "text");
+            content.set("text", text);
+            return content;
+        }
+
+        // ---------------------------------------------------------------------------
+        // Resources
+        // ---------------------------------------------------------------------------
+
+        struct ResourceEntry {
+                std::string_view uri;
+                std::string_view name;
+                std::string_view title;
+                std::string_view description;
+                std::string_view mime_type;
+                std::string_view content;
+        };
+
+        constexpr std::array<ResourceEntry, 6> kResources{
+            {
+             {"texsolve://docs/overview",
+                 "overview",
+                 "TexSolve MCP server overview",
+                 "Capabilities, transport, protocol version, and the tool "
+                 "catalog.",
+                 "text/markdown",
+                 R"MD(# TexSolve MCP server
 
 TexSolve is a LaTeX computer algebra engine. This server exposes the engine to
 MCP clients over stdio using newline-delimited JSON-RPC 2.0.
@@ -111,13 +175,13 @@ affect another call.
 The server has no file, shell, or network access. It only computes on the LaTeX
 that it receives.
 )MD"},
-        {"texsolve://docs/latex-syntax",
-         "latex-syntax",
-         "TexSolve LaTeX input subset",
-         "Accepted LaTeX commands, operators, functions, and "
-         "notation.",
-         "text/markdown",
-         R"MD(# LaTeX input subset
+             {"texsolve://docs/latex-syntax",
+                 "latex-syntax",
+                 "TexSolve LaTeX input subset",
+                 "Accepted LaTeX commands, operators, functions, and "
+                 "notation.",
+                 "text/markdown",
+                 R"MD(# LaTeX input subset
 
 Pass mathematical LaTeX without `$`, `\(`, `\)`, `\[` or `\]` document
 delimiters. Input must be UTF-8.
@@ -157,13 +221,13 @@ delimiters. Input must be UTF-8.
 
 Unknown commands, `\newcommand`, `\input`, and `\usepackage` are rejected.
 )MD"},
-        {"texsolve://docs/operations",
-         "operations",
-         "TexSolve operation semantics",
-         "Mapping between MCP tools and engine operations, with "
-         "examples.",
-         "text/markdown",
-         R"MD(# Operations and MCP tools
+             {"texsolve://docs/operations",
+                 "operations",
+                 "TexSolve operation semantics",
+                 "Mapping between MCP tools and engine operations, with "
+                 "examples.",
+                 "text/markdown",
+                 R"MD(# Operations and MCP tools
 
 | Operation | MCP tool | Example input |
 |---|---|---|
@@ -194,13 +258,13 @@ use `optimization_kind: "least_squares"` plus a non-empty `residuals` array.
 Definitions (`:=`) only persist when a `context_id` is supplied; see
 texsolve://docs/contexts.
 )MD"},
-        {"texsolve://docs/results",
-         "results",
-         "TexSolve result structure",
-         "Result kinds, metadata, approximations, diagnostics, and "
-         "structured output.",
-         "text/markdown",
-         R"MD(# Result structure
+             {"texsolve://docs/results",
+                 "results",
+                 "TexSolve result structure",
+                 "Result kinds, metadata, approximations, diagnostics, and "
+                 "structured output.",
+                 "text/markdown",
+                 R"MD(# Result structure
 
 Each successful calculation returns both human-readable text and
 `structuredContent`:
@@ -229,13 +293,13 @@ failures (invalid JSON, unknown method, malformed params) use JSON-RPC errors.
 Large result trees are capped. A truncated subtree carries `"truncated": true`,
 and the text form ends with a truncation notice.
 )MD"},
-        {"texsolve://docs/contexts",
-         "contexts",
-         "Context lifecycle",
-         "Stateless versus persistent calculation contexts and "
-         "their isolation rules.",
-         "text/markdown",
-         R"MD(# Calculation contexts
+             {"texsolve://docs/contexts",
+                 "contexts",
+                 "Context lifecycle",
+                 "Stateless versus persistent calculation contexts and "
+                 "their isolation rules.",
+                 "text/markdown",
+                 R"MD(# Calculation contexts
 
 TexSolve contexts hold variables, functions, precision defaults, and backend
 preferences.
@@ -266,12 +330,12 @@ destroys all remaining contexts when it exits. The MCP connection lifetime and
 the context lifetime are independent: destroying a context does not end the
 session, and ending the session releases every context.
 )MD"},
-        {"texsolve://docs/limits",
-         "limits",
-         "Server limits and safety",
-         "Input, precision, deadline, output, and security limits.",
-         "text/markdown",
-         R"MD(# Limits and safety
+             {"texsolve://docs/limits",
+                 "limits",
+                 "Server limits and safety",
+                 "Input, precision, deadline, output, and security limits.",
+                 "text/markdown",
+                 R"MD(# Limits and safety
 
 - Maximum request line: 1 MiB of UTF-8 JSON.
 - Maximum expression: 65536 UTF-8 bytes.
@@ -293,497 +357,563 @@ session, and ending the session releases every context.
 The server exposes no file reading, shell execution, network access, or dynamic
 tool loading. Tool arguments are validated before they reach the C ABI.
 )MD"},
-    }};
-    return entries;
-}
+             }
+        };
 
-const ResourceEntry* find_resource(std::string_view uri) {
-    for (const auto& entry : resource_catalog()) {
-        if (entry.uri == uri)
-            return &entry;
-    }
-    return nullptr;
-}
-
-// ---------------------------------------------------------------------------
-// Prompts
-// ---------------------------------------------------------------------------
-
-struct PromptArgument {
-    std::string_view name;
-    std::string_view description;
-    bool required;
-};
-
-struct PromptEntry {
-    std::string_view name;
-    std::string_view title;
-    std::string_view description;
-    std::vector<PromptArgument> arguments;
-    std::string (*build)(const Json& arguments);
-};
-
-std::string argument_text(const Json& arguments, std::string_view name) {
-    const Json* value = arguments.find(name);
-    if (value == nullptr || !value->is_string())
-        return {};
-    return value->as_string();
-}
-
-std::string build_simplify_prompt(const Json& arguments) {
-    const std::string expression = argument_text(arguments, "expression");
-    const std::string goal = argument_text(arguments, "goal");
-    std::string text = "Use the texsolve_simplify MCP tool to simplify "
-                       "this LaTeX expression.\n\n"
-                       "Expression (LaTeX): " +
-                       expression + "\n";
-    if (!goal.empty())
-        text += "Simplification goal: " + goal + "\n";
-    text += "\nPass the expression as a plain JSON string without $ or "
-            "\\( \\) delimiters. "
-            "Report the exact LaTeX result, the decimal approximation "
-            "when present, and any "
-            "diagnostics. Do not claim a result that the tool did not "
-            "return.";
-    return text;
-}
-
-std::string build_solve_prompt(const Json& arguments) {
-    const std::string equation = argument_text(arguments, "equation");
-    const std::string variable = argument_text(arguments, "variable");
-    std::string text = "Use the texsolve_solve MCP tool to solve this "
-                       "equation or relation set.\n\n"
-                       "Equation (LaTeX): " +
-                       equation + "\n";
-    if (!variable.empty())
-        text += "Preferred unknown to report: " + variable + "\n";
-    text += "\nReport every root with its multiplicity and "
-            "search_kind, plus any domain metadata "
-            "for parametric solutions. If the engine reports that no "
-            "analytic solution is available, "
-            "say so instead of inventing a solution. If a numeric "
-            "search is needed, you may supply "
-            "an initial value through the bindings object.";
-    return text;
-}
-
-std::string build_verify_prompt(const Json& arguments) {
-    const std::string expression = argument_text(arguments, "expression");
-    const std::string claimed = argument_text(arguments, "claimed_result");
-    return "Verify the following mathematical claim with TexSolve.\n\n"
-           "Expression (LaTeX): " +
-           expression + "\nClaimed result: " + claimed +
-           "\n\nChoose the matching tool (texsolve_evaluate, "
-           "texsolve_simplify, "
-           "texsolve_solve, texsolve_differentiate, "
-           "texsolve_integrate, or another tool from "
-           "tools/list), run it, and compare its exact LaTeX result "
-           "and approximation with the "
-           "claim. State whether the claim is supported, contradicted, "
-           "or cannot be checked, and "
-           "quote the engine output. Do not treat a textual similarity "
-           "as proof.";
-}
-
-const std::array<PromptEntry, 3>& prompt_catalog() {
-    static const std::array<PromptEntry, 3> entries{{
-        {"texsolve_simplify_expression",
-         "Simplify a LaTeX expression",
-         "Guides an agent to simplify an expression with "
-         "texsolve_simplify and report the exact "
-         "and approximate forms.",
-         {{"expression", "LaTeX expression to simplify", true},
-          {"goal", "Optional simplification goal, such as a target form", false}},
-         build_simplify_prompt},
-        {"texsolve_solve_equation",
-         "Solve an equation",
-         "Guides an agent to solve an equation or relation set "
-         "with texsolve_solve and report all "
-         "roots and domains.",
-         {{"equation", "Equation or relation set in LaTeX", true},
-          {"variable", "Optional unknown to emphasize in the report", false}},
-         build_solve_prompt},
-        {"texsolve_verify_calculation",
-         "Verify a mathematical claim",
-         "Guides an agent to check a claimed result with the "
-         "appropriate TexSolve tool.",
-         {{"expression", "LaTeX expression or problem to evaluate", true},
-          {"claimed_result", "Result claimed by the user or another system", true}},
-         build_verify_prompt},
-    }};
-    return entries;
-}
-
-const PromptEntry* find_prompt(std::string_view name) {
-    for (const auto& entry : prompt_catalog()) {
-        if (entry.name == name)
-            return &entry;
-    }
-    return nullptr;
-}
-
-} // namespace
-
-McpServer::McpServer(ServerOptions options)
-    : contexts_(options.max_contexts), options_(options), negotiated_version_("2025-11-25") {
-}
-
-std::vector<std::string> McpServer::supported_protocol_versions() {
-    std::vector<std::string> versions;
-    versions.reserve(kSupportedProtocols.size());
-    for (const auto& supported : kSupportedProtocols)
-        versions.emplace_back(supported.version);
-    return versions;
-}
-
-McpServer::MethodOutcome McpServer::fail(int code, std::string message) const {
-    MethodOutcome outcome;
-    outcome.success = false;
-    outcome.error_code = code;
-    outcome.error_message = std::move(message);
-    return outcome;
-}
-
-McpServer::MethodOutcome McpServer::initialize(const Json* params) {
-    const Json* object = nullptr;
-    std::string error;
-    if (!require_params_object(params, object, error))
-        return fail(-32602, error);
-    const Json* requested_version = object->find("protocolVersion");
-    if (requested_version == nullptr || !requested_version->is_string() ||
-        requested_version->as_string().empty()) {
-        return fail(
-            -32602,
-            "initialize requires params.protocolVersion as a non-empty "
-            "string"
-        );
-    }
-    const std::string requested = requested_version->as_string();
-    const auto supported = supported_protocol_versions();
-    negotiated_version_ = supported.empty() ? requested : supported.front();
-    for (const auto& version : supported) {
-        if (version == requested) {
-            negotiated_version_ = version;
-            break;
+        const std::array<ResourceEntry, 6> & resource_catalog() {
+            return kResources;
         }
+
+        const ResourceEntry * find_resource(std::string_view uri) {
+            for (const auto & entry : resource_catalog()) {
+                if (entry.uri == uri)
+                    return &entry;
+            }
+            return nullptr;
+        }
+
+        // ---------------------------------------------------------------------------
+        // Prompts
+        // ---------------------------------------------------------------------------
+
+        struct PromptArgument {
+                std::string_view name;
+                std::string_view description;
+                bool required;
+        };
+
+        struct PromptEntry {
+                std::string_view name;
+                std::string_view title;
+                std::string_view description;
+                std::vector<PromptArgument> arguments;
+                std::string (*build)(const Json & arguments);
+        };
+
+        std::string argument_text(
+            const Json & arguments,
+            std::string_view name
+        ) {
+            const Json * value = arguments.find(name);
+            if (value == nullptr || !value->is_string())
+                return {};
+            return value->as_string();
+        }
+
+        std::string build_simplify_prompt(const Json & arguments) {
+            const std::string expression =
+                argument_text(arguments, "expression");
+            const std::string goal = argument_text(arguments, "goal");
+            std::string text = "Use the texsolve_simplify MCP tool to simplify "
+                               "this LaTeX expression.\n\n"
+                               "Expression (LaTeX): " +
+                               expression + "\n";
+            if (!goal.empty())
+                text += "Simplification goal: " + goal + "\n";
+            text += "\nPass the expression as a plain JSON string without $ or "
+                    "\\( \\) delimiters. "
+                    "Report the exact LaTeX result, the decimal approximation "
+                    "when present, and any "
+                    "diagnostics. Do not claim a result that the tool did not "
+                    "return.";
+            return text;
+        }
+
+        std::string build_solve_prompt(const Json & arguments) {
+            const std::string equation = argument_text(arguments, "equation");
+            const std::string variable = argument_text(arguments, "variable");
+            std::string text = "Use the texsolve_solve MCP tool to solve this "
+                               "equation or relation set.\n\n"
+                               "Equation (LaTeX): " +
+                               equation + "\n";
+            if (!variable.empty())
+                text += "Preferred unknown to report: " + variable + "\n";
+            text += "\nReport every root with its multiplicity and "
+                    "search_kind, plus any domain metadata "
+                    "for parametric solutions. If the engine reports that no "
+                    "analytic solution is available, "
+                    "say so instead of inventing a solution. If a numeric "
+                    "search is needed, you may supply "
+                    "an initial value through the bindings object.";
+            return text;
+        }
+
+        std::string build_verify_prompt(const Json & arguments) {
+            const std::string expression =
+                argument_text(arguments, "expression");
+            const std::string claimed =
+                argument_text(arguments, "claimed_result");
+            return "Verify the following mathematical claim with TexSolve.\n\n"
+                   "Expression (LaTeX): " +
+                   expression + "\nClaimed result: " + claimed +
+                   "\n\nChoose the matching tool (texsolve_evaluate, "
+                   "texsolve_simplify, "
+                   "texsolve_solve, texsolve_differentiate, "
+                   "texsolve_integrate, or another tool from "
+                   "tools/list), run it, and compare its exact LaTeX result "
+                   "and approximation with the "
+                   "claim. State whether the claim is supported, contradicted, "
+                   "or cannot be checked, and "
+                   "quote the engine output. Do not treat a textual similarity "
+                   "as proof.";
+        }
+
+        const std::array<PromptEntry, 3> & prompt_catalog() {
+            static const std::array<PromptEntry, 3> entries{
+                {
+                 {"texsolve_simplify_expression",
+                     "Simplify a LaTeX expression",
+                     "Guides an agent to simplify an expression with "
+                     "texsolve_simplify and report the exact "
+                     "and approximate forms.",
+                     {{"expression", "LaTeX expression to simplify", true},
+                      {"goal",
+                       "Optional simplification goal, such as a target form",
+                       false}},
+                     build_simplify_prompt},
+                 {"texsolve_solve_equation",
+                     "Solve an equation",
+                     "Guides an agent to solve an equation or relation set "
+                     "with texsolve_solve and report all "
+                     "roots and domains.",
+                     {{"equation", "Equation or relation set in LaTeX", true},
+                      {"variable",
+                       "Optional unknown to emphasize in the report",
+                       false}},
+                     build_solve_prompt},
+                 {"texsolve_verify_calculation",
+                     "Verify a mathematical claim",
+                     "Guides an agent to check a claimed result with the "
+                     "appropriate TexSolve tool.",
+                     {{"expression",
+                       "LaTeX expression or problem to evaluate",
+                       true},
+                      {"claimed_result",
+                       "Result claimed by the user or another system",
+                       true}},
+                     build_verify_prompt},
+                 }
+            };
+            return entries;
+        }
+
+        const PromptEntry * find_prompt(std::string_view name) {
+            for (const auto & entry : prompt_catalog()) {
+                if (entry.name == name)
+                    return &entry;
+            }
+            return nullptr;
+        }
+
+        struct RpcRequest {
+                const Json * id = nullptr;
+                const Json * method = nullptr;
+                const Json * params = nullptr;
+        };
+
+        std::optional<std::string> validate_rpc_message(
+            const Json & message,
+            RpcRequest & request
+        ) {
+            const Json null_id(nullptr);
+            if (!message.is_object()) {
+                return dump_json(make_error_response(
+                    null_id,
+                    -32600,
+                    "Invalid Request: expected a JSON object"
+                ));
+            }
+            const Json * version = message.find("jsonrpc");
+            const Json * id = message.find("id");
+            const Json * method = message.find("method");
+            if (version == nullptr || !version->is_string() ||
+                version->as_string() != "2.0") {
+                return dump_json(make_error_response(
+                    null_id,
+                    -32600,
+                    "Invalid Request: jsonrpc must be \"2.0\""
+                ));
+            }
+            if (method == nullptr || !method->is_string()) {
+                return dump_json(make_error_response(
+                    null_id,
+                    -32600,
+                    "Invalid Request: method must be a string"
+                ));
+            }
+            if (id != nullptr && !id->is_string() && !id->is_number()) {
+                return dump_json(make_error_response(
+                    null_id,
+                    -32600,
+                    "Invalid Request: id must be a string or number"
+                ));
+            }
+            request.id = id;
+            request.method = method;
+            request.params = message.find("params");
+            return std::nullopt;
+        }
+
+    } // namespace
+
+    McpServer::McpServer(ServerOptions options)
+        : contexts_(options.max_contexts), options_(options),
+          negotiated_version_("2025-11-25") {
     }
 
-    Json capabilities = Json::object();
-    // Only features implemented by this build are advertised. The server
-    // never emits list_changed or resource update notifications, so
-    // listChanged and subscribe are intentionally absent.
-    capabilities.set("tools", Json::object());
-    capabilities.set("resources", Json::object());
-    capabilities.set("prompts", Json::object());
-
-    Json server_info = Json::object();
-    server_info.set("name", "texsolve-mcp");
-    server_info.set("title", "TexSolve MCP Server");
-    server_info.set(
-        "version",
-        std::to_string(TEXSOLVE_VERSION_MAJOR) + "." + std::to_string(TEXSOLVE_VERSION_MINOR) +
-            "." + std::to_string(TEXSOLVE_VERSION_PATCH)
-    );
-    server_info.set(
-        "description", "LaTeX computer algebra engine with exact and approximate results."
-    );
-
-    Json result = Json::object();
-    result.set("protocolVersion", negotiated_version_);
-    result.set("capabilities", std::move(capabilities));
-    result.set("serverInfo", std::move(server_info));
-    result.set(
-        "instructions",
-        "TexSolve computes over LaTeX. Call tools with plain UTF-8 LaTeX "
-        "strings, without "
-        "$ or \\( \\) delimiters. Use texsolve_context to create a "
-        "persistent context "
-        "when you need variables or definitions to survive across calls; "
-        "otherwise each "
-        "call is stateless. Read texsolve://docs/latex-syntax for accepted "
-        "notation."
-    );
-
-    MethodOutcome outcome;
-    outcome.result = std::move(result);
-    return outcome;
-}
-
-McpServer::MethodOutcome McpServer::tools_list(const Json* params) {
-    if (params != nullptr && !params->is_object())
-        return fail(-32602, "params must be an object");
-    Json tools = Json::array();
-    for (const auto& tool : tool_definitions()) {
-        Json item = Json::object();
-        item.set("name", tool.name);
-        item.set("title", tool.title);
-        item.set("description", tool.description);
-        item.set("inputSchema", tool.input_schema);
-        if (!tool.output_schema.is_null())
-            item.set("outputSchema", tool.output_schema);
-        tools.push(std::move(item));
+    std::vector<std::string> McpServer::supported_protocol_versions() {
+        std::vector<std::string> versions;
+        versions.reserve(kSupportedProtocols.size());
+        for (const auto & supported : kSupportedProtocols)
+            versions.emplace_back(supported.version);
+        return versions;
     }
-    Json result = Json::object();
-    result.set("tools", std::move(tools));
-    MethodOutcome outcome;
-    outcome.result = std::move(result);
-    return outcome;
-}
 
-McpServer::MethodOutcome McpServer::tools_call(const Json* params) {
-    const Json* object = nullptr;
-    std::string error;
-    if (!require_params_object(params, object, error))
-        return fail(-32602, error);
-    const Json* name = object->find("name");
-    if (name == nullptr || !name->is_string() || name->as_string().empty()) {
-        return fail(-32602, "tools/call requires params.name as a non-empty string");
-    }
-    const Json* arguments = object->find("arguments");
-    if (arguments != nullptr && !arguments->is_object()) {
-        return fail(-32602, "tools/call params.arguments must be an object");
-    }
-    const ToolDefinition* tool = find_tool(name->as_string());
-    if (tool == nullptr)
-        return fail(-32602, "Unknown tool: " + name->as_string());
-
-    const Json empty_arguments = Json::object();
-    const ToolResult tool_result =
-        call_tool(*tool, arguments == nullptr ? empty_arguments : *arguments, contexts_);
-
-    Json content = Json::array();
-    content.push(make_text_content(tool_result.text));
-    Json result = Json::object();
-    result.set("content", std::move(content));
-    if (tool_result.ok && tool_result.has_structured) {
-        result.set("structuredContent", tool_result.structured);
-    }
-    result.set("isError", !tool_result.ok);
-
-    MethodOutcome outcome;
-    outcome.result = std::move(result);
-    return outcome;
-}
-
-McpServer::MethodOutcome McpServer::resources_list(const Json* params) {
-    if (params != nullptr && !params->is_object())
-        return fail(-32602, "params must be an object");
-    Json resources = Json::array();
-    for (const auto& entry : resource_catalog()) {
-        Json item = Json::object();
-        item.set("uri", std::string(entry.uri));
-        item.set("name", std::string(entry.name));
-        item.set("title", std::string(entry.title));
-        item.set("description", std::string(entry.description));
-        item.set("mimeType", std::string(entry.mime_type));
-        item.set("size", static_cast<std::uint64_t>(entry.content.size()));
-        resources.push(std::move(item));
-    }
-    Json result = Json::object();
-    result.set("resources", std::move(resources));
-    MethodOutcome outcome;
-    outcome.result = std::move(result);
-    return outcome;
-}
-
-McpServer::MethodOutcome McpServer::resources_read(const Json* params) {
-    const Json* object = nullptr;
-    std::string error;
-    if (!require_params_object(params, object, error))
-        return fail(-32602, error);
-    const Json* uri = object->find("uri");
-    if (uri == nullptr || !uri->is_string() || uri->as_string().empty()) {
-        return fail(-32602, "resources/read requires params.uri as a non-empty string");
-    }
-    const ResourceEntry* entry = find_resource(uri->as_string());
-    if (entry == nullptr) {
-        MethodOutcome outcome = fail(-32002, "Resource not found: " + uri->as_string());
-        outcome.has_error_data = true;
-        outcome.error_data = Json::object();
-        outcome.error_data.set("uri", uri->as_string());
+    McpServer::MethodOutcome McpServer::fail(
+        int code,
+        std::string message
+    ) const {
+        MethodOutcome outcome;
+        outcome.success = false;
+        outcome.error_code = code;
+        outcome.error_message = std::move(message);
         return outcome;
     }
-    Json content = Json::object();
-    content.set("uri", std::string(entry->uri));
-    content.set("mimeType", std::string(entry->mime_type));
-    content.set("text", std::string(entry->content));
-    Json contents = Json::array();
-    contents.push(std::move(content));
-    Json result = Json::object();
-    result.set("contents", std::move(contents));
-    MethodOutcome outcome;
-    outcome.result = std::move(result);
-    return outcome;
-}
 
-McpServer::MethodOutcome McpServer::prompts_list(const Json* params) {
-    if (params != nullptr && !params->is_object())
-        return fail(-32602, "params must be an object");
-    Json prompts = Json::array();
-    for (const auto& entry : prompt_catalog()) {
-        Json item = Json::object();
-        item.set("name", std::string(entry.name));
-        item.set("title", std::string(entry.title));
-        item.set("description", std::string(entry.description));
-        if (!entry.arguments.empty()) {
-            Json arguments = Json::array();
-            for (const auto& argument : entry.arguments) {
-                Json argument_item = Json::object();
-                argument_item.set("name", std::string(argument.name));
-                argument_item.set("description", std::string(argument.description));
-                argument_item.set("required", argument.required);
-                arguments.push(std::move(argument_item));
-            }
-            item.set("arguments", std::move(arguments));
-        }
-        prompts.push(std::move(item));
-    }
-    Json result = Json::object();
-    result.set("prompts", std::move(prompts));
-    MethodOutcome outcome;
-    outcome.result = std::move(result);
-    return outcome;
-}
-
-McpServer::MethodOutcome McpServer::prompts_get(const Json* params) {
-    const Json* object = nullptr;
-    std::string error;
-    if (!require_params_object(params, object, error))
-        return fail(-32602, error);
-    const Json* name = object->find("name");
-    if (name == nullptr || !name->is_string() || name->as_string().empty()) {
-        return fail(-32602, "prompts/get requires params.name as a non-empty string");
-    }
-    const PromptEntry* entry = find_prompt(name->as_string());
-    if (entry == nullptr)
-        return fail(-32602, "Unknown prompt: " + name->as_string());
-
-    const Json* arguments = object->find("arguments");
-    if (arguments != nullptr && !arguments->is_object()) {
-        return fail(-32602, "prompts/get params.arguments must be an object");
-    }
-    const Json empty_arguments = Json::object();
-    const Json& values = arguments == nullptr ? empty_arguments : *arguments;
-    for (const auto& argument : entry->arguments) {
-        const Json* value = values.find(argument.name);
-        if (value == nullptr && argument.required) {
-            return fail(-32602, "Missing required prompt argument: " + std::string(argument.name));
-        }
-        if (value != nullptr && !value->is_string()) {
-            return fail(
-                -32602, "Prompt argument '" + std::string(argument.name) + "' must be a string"
-            );
-        }
-        if (value != nullptr && value->as_string().size() > 65536) {
+    McpServer::MethodOutcome McpServer::initialize(const Json * params) {
+        const Json * object = nullptr;
+        std::string error;
+        if (!require_params_object(params, object, error))
+            return fail(-32602, error);
+        const Json * requested_version = object->find("protocolVersion");
+        if (requested_version == nullptr || !requested_version->is_string() ||
+            requested_version->as_string().empty()) {
             return fail(
                 -32602,
-                "Prompt argument '" + std::string(argument.name) + "' exceeds 65536 UTF-8 bytes"
+                "initialize requires params.protocolVersion as a non-empty "
+                "string"
+            );
+        }
+        negotiated_version_ =
+            negotiate_protocol_version(requested_version->as_string());
+
+        Json result = Json::object();
+        result.set("protocolVersion", negotiated_version_);
+        result.set("capabilities", server_capabilities());
+        result.set("serverInfo", server_info_json());
+        result.set("instructions", server_instructions());
+
+        MethodOutcome outcome;
+        outcome.result = std::move(result);
+        return outcome;
+    }
+
+    McpServer::MethodOutcome McpServer::tools_list(const Json * params) {
+        if (params != nullptr && !params->is_object())
+            return fail(-32602, "params must be an object");
+        Json tools = Json::array();
+        for (const auto & tool : tool_definitions()) {
+            Json item = Json::object();
+            item.set("name", tool.name);
+            item.set("title", tool.title);
+            item.set("description", tool.description);
+            item.set("inputSchema", tool.input_schema);
+            if (!tool.output_schema.is_null())
+                item.set("outputSchema", tool.output_schema);
+            tools.push(std::move(item));
+        }
+        Json result = Json::object();
+        result.set("tools", std::move(tools));
+        MethodOutcome outcome;
+        outcome.result = std::move(result);
+        return outcome;
+    }
+
+    McpServer::MethodOutcome McpServer::tools_call(const Json * params) {
+        const Json * object = nullptr;
+        std::string error;
+        if (!require_params_object(params, object, error))
+            return fail(-32602, error);
+        const Json * name = object->find("name");
+        if (name == nullptr || !name->is_string() ||
+            name->as_string().empty()) {
+            return fail(
+                -32602,
+                "tools/call requires params.name as a non-empty string"
+            );
+        }
+        const Json * arguments = object->find("arguments");
+        if (arguments != nullptr && !arguments->is_object()) {
+            return fail(
+                -32602,
+                "tools/call params.arguments must be an object"
+            );
+        }
+        const ToolDefinition * tool = find_tool(name->as_string());
+        if (tool == nullptr)
+            return fail(-32602, "Unknown tool: " + name->as_string());
+
+        const Json empty_arguments = Json::object();
+        const ToolResult tool_result = call_tool(
+            *tool,
+            arguments == nullptr ? empty_arguments : *arguments,
+            contexts_
+        );
+
+        Json content = Json::array();
+        content.push(make_text_content(tool_result.text));
+        Json result = Json::object();
+        result.set("content", std::move(content));
+        if (tool_result.ok && tool_result.has_structured) {
+            result.set("structuredContent", tool_result.structured);
+        }
+        result.set("isError", !tool_result.ok);
+
+        MethodOutcome outcome;
+        outcome.result = std::move(result);
+        return outcome;
+    }
+
+    McpServer::MethodOutcome McpServer::resources_list(const Json * params) {
+        if (params != nullptr && !params->is_object())
+            return fail(-32602, "params must be an object");
+        Json resources = Json::array();
+        for (const auto & entry : resource_catalog()) {
+            Json item = Json::object();
+            item.set("uri", std::string(entry.uri));
+            item.set("name", std::string(entry.name));
+            item.set("title", std::string(entry.title));
+            item.set("description", std::string(entry.description));
+            item.set("mimeType", std::string(entry.mime_type));
+            item.set("size", static_cast<std::uint64_t>(entry.content.size()));
+            resources.push(std::move(item));
+        }
+        Json result = Json::object();
+        result.set("resources", std::move(resources));
+        MethodOutcome outcome;
+        outcome.result = std::move(result);
+        return outcome;
+    }
+
+    McpServer::MethodOutcome McpServer::resources_read(const Json * params) {
+        const Json * object = nullptr;
+        std::string error;
+        if (!require_params_object(params, object, error))
+            return fail(-32602, error);
+        const Json * uri = object->find("uri");
+        if (uri == nullptr || !uri->is_string() || uri->as_string().empty()) {
+            return fail(
+                -32602,
+                "resources/read requires params.uri as a non-empty string"
+            );
+        }
+        const ResourceEntry * entry = find_resource(uri->as_string());
+        if (entry == nullptr) {
+            MethodOutcome outcome =
+                fail(-32002, "Resource not found: " + uri->as_string());
+            outcome.has_error_data = true;
+            outcome.error_data = Json::object();
+            outcome.error_data.set("uri", uri->as_string());
+            return outcome;
+        }
+        Json content = Json::object();
+        content.set("uri", std::string(entry->uri));
+        content.set("mimeType", std::string(entry->mime_type));
+        content.set("text", std::string(entry->content));
+        Json contents = Json::array();
+        contents.push(std::move(content));
+        Json result = Json::object();
+        result.set("contents", std::move(contents));
+        MethodOutcome outcome;
+        outcome.result = std::move(result);
+        return outcome;
+    }
+
+    McpServer::MethodOutcome McpServer::prompts_list(const Json * params) {
+        if (params != nullptr && !params->is_object())
+            return fail(-32602, "params must be an object");
+        Json prompts = Json::array();
+        for (const auto & entry : prompt_catalog()) {
+            Json item = Json::object();
+            item.set("name", std::string(entry.name));
+            item.set("title", std::string(entry.title));
+            item.set("description", std::string(entry.description));
+            if (!entry.arguments.empty()) {
+                Json arguments = Json::array();
+                for (const auto & argument : entry.arguments) {
+                    Json argument_item = Json::object();
+                    argument_item.set("name", std::string(argument.name));
+                    argument_item.set(
+                        "description",
+                        std::string(argument.description)
+                    );
+                    argument_item.set("required", argument.required);
+                    arguments.push(std::move(argument_item));
+                }
+                item.set("arguments", std::move(arguments));
+            }
+            prompts.push(std::move(item));
+        }
+        Json result = Json::object();
+        result.set("prompts", std::move(prompts));
+        MethodOutcome outcome;
+        outcome.result = std::move(result);
+        return outcome;
+    }
+
+    std::string validate_prompt_arguments(
+        const PromptEntry & entry,
+        const Json & values
+    ) {
+        for (const auto & argument : entry.arguments) {
+            const Json * value = values.find(argument.name);
+            if (value == nullptr && argument.required) {
+                return "Missing required prompt argument: " +
+                       std::string(argument.name);
+            }
+            if (value != nullptr && !value->is_string()) {
+                return "Prompt argument '" + std::string(argument.name) +
+                       "' must be a string";
+            }
+            if (value != nullptr &&
+                value->as_string().size() > kMaxPromptArgumentBytes) {
+                return "Prompt argument '" + std::string(argument.name) +
+                       "' exceeds 65536 UTF-8 bytes";
+            }
+        }
+        return {};
+    }
+
+    McpServer::MethodOutcome McpServer::prompts_get(const Json * params) {
+        const Json * object = nullptr;
+        std::string error;
+        if (!require_params_object(params, object, error))
+            return fail(-32602, error);
+        const Json * name = object->find("name");
+        if (name == nullptr || !name->is_string() ||
+            name->as_string().empty()) {
+            return fail(
+                -32602,
+                "prompts/get requires params.name as a non-empty string"
+            );
+        }
+        const PromptEntry * entry = find_prompt(name->as_string());
+        if (entry == nullptr)
+            return fail(-32602, "Unknown prompt: " + name->as_string());
+
+        const Json * arguments = object->find("arguments");
+        if (arguments != nullptr && !arguments->is_object()) {
+            return fail(
+                -32602,
+                "prompts/get params.arguments must be an object"
+            );
+        }
+        const Json empty_arguments = Json::object();
+        const Json & values =
+            arguments == nullptr ? empty_arguments : *arguments;
+        if (const auto validation_error =
+                validate_prompt_arguments(*entry, values);
+            !validation_error.empty()) {
+            return fail(-32602, validation_error);
+        }
+
+        Json message = Json::object();
+        message.set("role", "user");
+        message.set("content", make_text_content(entry->build(values)));
+        Json messages = Json::array();
+        messages.push(std::move(message));
+
+        Json result = Json::object();
+        result.set("description", std::string(entry->description));
+        result.set("messages", std::move(messages));
+        MethodOutcome outcome;
+        outcome.result = std::move(result);
+        return outcome;
+    }
+
+    McpServer::MethodOutcome McpServer::dispatch(
+        std::string_view method,
+        const Json * params
+    ) {
+        if (method == "initialize")
+            return initialize(params);
+        if (method == "ping") {
+            MethodOutcome outcome;
+            outcome.result = Json::object();
+            return outcome;
+        }
+        if (method == "tools/list")
+            return tools_list(params);
+        if (method == "tools/call")
+            return tools_call(params);
+        if (method == "resources/list")
+            return resources_list(params);
+        if (method == "resources/read")
+            return resources_read(params);
+        if (method == "prompts/list")
+            return prompts_list(params);
+        if (method == "prompts/get")
+            return prompts_get(params);
+        return fail(-32601, "Method not found: " + std::string(method));
+    }
+
+    void McpServer::handle_notification(std::string_view method) {
+        if (method == "notifications/initialized")
+            return;
+        if (method == "notifications/cancelled")
+            return;
+        // Unknown notifications must not produce a response.
+    }
+
+    std::optional<std::string> McpServer::handle_line(std::string_view line) {
+        if (line.find_first_not_of(" \t\r\n") == std::string_view::npos)
+            return std::nullopt;
+
+        const auto parsed = parse_json(line);
+        if (!parsed.ok) {
+            Json data = Json::object();
+            data.set("offset", static_cast<std::uint64_t>(parsed.error.offset));
+            return dump_json(make_error_response(
+                Json(nullptr),
+                -32700,
+                "Parse error: " + parsed.error.message,
+                &data
+            ));
+        }
+        RpcRequest request;
+        if (const auto validation_error =
+                validate_rpc_message(parsed.value, request);
+            validation_error.has_value()) {
+            return *validation_error;
+        }
+        if (request.id == nullptr) {
+            handle_notification(request.method->as_string());
+            return std::nullopt;
+        }
+        try {
+            const MethodOutcome outcome =
+                dispatch(request.method->as_string(), request.params);
+            if (outcome.success)
+                return dump_json(make_response(*request.id, outcome.result));
+            const Json * error_data =
+                outcome.has_error_data ? &outcome.error_data : nullptr;
+            return dump_json(make_error_response(
+                *request.id,
+                outcome.error_code,
+                outcome.error_message,
+                error_data
+            ));
+        } catch (const std::exception & exception) {
+            return dump_json(make_error_response(
+                *request.id,
+                -32603,
+                std::string("Internal error: ") + exception.what()
+            ));
+        } catch (...) {
+            return dump_json(
+                make_error_response(*request.id, -32603, "Internal error")
             );
         }
     }
-
-    Json message = Json::object();
-    message.set("role", "user");
-    message.set("content", make_text_content(entry->build(values)));
-    Json messages = Json::array();
-    messages.push(std::move(message));
-
-    Json result = Json::object();
-    result.set("description", std::string(entry->description));
-    result.set("messages", std::move(messages));
-    MethodOutcome outcome;
-    outcome.result = std::move(result);
-    return outcome;
-}
-
-McpServer::MethodOutcome McpServer::dispatch(std::string_view method, const Json* params) {
-    if (method == "initialize")
-        return initialize(params);
-    if (method == "ping") {
-        MethodOutcome outcome;
-        outcome.result = Json::object();
-        return outcome;
-    }
-    if (method == "tools/list")
-        return tools_list(params);
-    if (method == "tools/call")
-        return tools_call(params);
-    if (method == "resources/list")
-        return resources_list(params);
-    if (method == "resources/read")
-        return resources_read(params);
-    if (method == "prompts/list")
-        return prompts_list(params);
-    if (method == "prompts/get")
-        return prompts_get(params);
-    return fail(-32601, "Method not found: " + std::string(method));
-}
-
-void McpServer::handle_notification(std::string_view method) {
-    if (method == "notifications/initialized")
-        return;
-    if (method == "notifications/cancelled")
-        return;
-    // Unknown notifications must not produce a response.
-}
-
-std::optional<std::string> McpServer::handle_line(std::string_view line) {
-    if (line.find_first_not_of(" \t\r\n") == std::string_view::npos)
-        return std::nullopt;
-
-    const Json null_id(nullptr);
-    const auto parsed = parse_json(line);
-    if (!parsed.ok) {
-        Json data = Json::object();
-        data.set("offset", static_cast<std::uint64_t>(parsed.error.offset));
-        return dump_json(
-            make_error_response(null_id, -32700, "Parse error: " + parsed.error.message, &data)
-        );
-    }
-    const Json& message = parsed.value;
-    if (!message.is_object()) {
-        return dump_json(
-            make_error_response(null_id, -32600, "Invalid Request: expected a JSON object")
-        );
-    }
-    const Json* version = message.find("jsonrpc");
-    const Json* id = message.find("id");
-    const Json* method = message.find("method");
-    if (version == nullptr || !version->is_string() || version->as_string() != "2.0") {
-        return dump_json(
-            make_error_response(null_id, -32600, "Invalid Request: jsonrpc must be \"2.0\"")
-        );
-    }
-    if (method == nullptr || !method->is_string()) {
-        return dump_json(
-            make_error_response(null_id, -32600, "Invalid Request: method must be a string")
-        );
-    }
-    if (id == nullptr) {
-        handle_notification(method->as_string());
-        return std::nullopt;
-    }
-    if (!id->is_string() && !id->is_number()) {
-        return dump_json(
-            make_error_response(null_id, -32600, "Invalid Request: id must be a string or number")
-        );
-    }
-
-    try {
-        const MethodOutcome outcome = dispatch(method->as_string(), message.find("params"));
-        if (outcome.success)
-            return dump_json(make_response(*id, outcome.result));
-        const Json* error_data = outcome.has_error_data ? &outcome.error_data : nullptr;
-        return dump_json(
-            make_error_response(*id, outcome.error_code, outcome.error_message, error_data)
-        );
-    } catch (const std::exception& exception) {
-        return dump_json(
-            make_error_response(*id, -32603, std::string("Internal error: ") + exception.what())
-        );
-    } catch (...) {
-        return dump_json(make_error_response(*id, -32603, "Internal error"));
-    }
-}
 
 } // namespace texsolve::mcp

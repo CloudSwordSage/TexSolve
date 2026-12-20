@@ -7,7 +7,7 @@
 构建默认生成该目标。需要关闭时使用：
 
 ```powershell
-bash -c 'cmake -G Ninja -S . -B build_gcc -DCMAKE_BUILD_TYPE=Release -DTEXSOLVE_BUILD_MCP=OFF'
+bash -c 'cmake --preset gcc-release -DTEXSOLVE_BUILD_MCP=OFF'
 ```
 
 | CMake 目标 | 输出 | 说明 |
@@ -146,12 +146,12 @@ OpenCode 使用 `mcp` 配置：
 }
 ```
 
-构建树中可直接指向 `build_gcc/texsolve-mcp.exe`。服务器不需要参数或环境变量；可选设置 `TEXSOLVE_LOCALE_DIR` 可让引擎诊断使用安装前缀下的翻译文件。
+构建树中可直接指向 `build/gcc-release/texsolve-mcp.exe`。服务器不需要参数或环境变量；可选设置 `TEXSOLVE_LOCALE_DIR` 可让引擎诊断使用安装前缀下的翻译文件。
 
 ## 9. 验证
 
 ```powershell
-bash -c 'ctest --test-dir build_gcc -R mcp --output-on-failure'
+bash -c 'ctest --preset gcc-release -R mcp'
 ```
 
 `mcp_protocol_tests` 覆盖初始化、ping、工具清单与 Schema、数学结果与 C ABI 一致、resources、prompts、连续请求、Context 隔离、Notification、ID 匹配、非法 JSON、未知方法、错误参数、非 ASCII 与 LaTeX 转义、stdout 纯净、交互式响应（不关闭 stdin）和 EOF 退出。`mcp_dependency_check` 使用 `objdump` 检查 EXE 不含 `lib*`、`msys*`、`mingw*` 或 `texsolve*` DLL 依赖。
@@ -159,8 +159,8 @@ bash -c 'ctest --test-dir build_gcc -R mcp --output-on-failure'
 使用真实客户端验证：
 
 ```powershell
-npx -y @modelcontextprotocol/inspector --cli "G:\TexSolve\build_gcc\texsolve-mcp.exe" --method tools/list
-npx -y @modelcontextprotocol/inspector --cli "G:\TexSolve\build_gcc\texsolve-mcp.exe" --method tools/call --tool-name texsolve_evaluate --tool-arg expression="\frac{1}{3}+\frac{1}{6}"
+npx -y @modelcontextprotocol/inspector --cli "G:\TexSolve\build\gcc-release\texsolve-mcp.exe" --method tools/list
+npx -y @modelcontextprotocol/inspector --cli "G:\TexSolve\build\gcc-release\texsolve-mcp.exe" --method tools/call --tool-name texsolve_evaluate --tool-arg expression="\frac{1}{3}+\frac{1}{6}"
 ```
 
 更完整的构建说明见 [build.md](build.md)，C ABI 契约见 [c-api.md](c-api.md)，LaTeX 语法见 [latex-syntax.md](latex-syntax.md)。

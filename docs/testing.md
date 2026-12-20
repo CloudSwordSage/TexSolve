@@ -80,8 +80,8 @@ MCP 测试必须在协议层验证：`initialize` 协商 `2025-11-25` 且 capabi
 ## 8. 完成命令
 
 ```powershell
-bash -c 'cmake -G Ninja -S . -B build_gcc -DCMAKE_BUILD_TYPE=Release'
-bash -c 'cmake --build build_gcc --parallel $(nproc)'
-bash -c 'ctest --test-dir build_gcc --output-on-failure'
-bash -c 'cmake --install build_gcc --prefix build_gcc/install'
+bash -c 'cmake --preset gcc-release'
+bash -c 'cmake --build --preset gcc-release --parallel "$(nproc)"'
+bash -c 'ctest --preset gcc-release'
+bash -c 'cmake --install build/gcc-release --prefix build/gcc-release/install'
 ```
