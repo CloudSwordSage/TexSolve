@@ -1379,6 +1379,10 @@ execute_calculation(const ToolDefinition& tool, const Json& arguments, ContextSt
         return tool_error(error);
     if (storage.latex.empty())
         return tool_error("argument 'expression' must not be empty");
+    if (tool.operation == TEXSOLVE_OPERATION_DEFINE &&
+        arguments.find("context_id") == nullptr) {
+        return tool_error("missing required argument: context_id");
+    }
     if (!read_uint(
             arguments, "precision", kMinPrecision, kMaxPrecision, storage.precision, error
         ) ||

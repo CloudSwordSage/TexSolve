@@ -18,7 +18,8 @@ BOOST_AUTO_TEST_CASE(accepts_documented_whitelist_examples) {
         R"(\int_{0}^{1}x^2\,dx)", R"(\iint_{0}^{1}xy\,dx\,dy)",
         R"(\lim_{x\to 0}\frac{\sin{x}}{x})",
         R"(\lim_{x \to \infty} \frac{1}{x})", R"(\sum_{k=1}^{10}k)",
-        R"(\prod_{k=1}^{5}k)",
+        R"(\prod_{k=1}^{5}k)", R"(\prod_{i=1}^{x}i)",
+        R"(\log{100})", R"(\ceil{3.2})", "x+y=2,x-y=0",
         R"(\begin{pmatrix}1&2\\3&4\end{pmatrix})",
         R"(\det\begin{pmatrix}1&2\\3&4\end{pmatrix})", "A^{T}", "x^2=4",
         R"(\begin{cases}x+y=2\\x-y=0\end{cases})", "x^2\\le 4",
@@ -45,6 +46,7 @@ BOOST_AUTO_TEST_CASE(rejects_documented_invalid_examples) {
         R"(\sum_{k=1}^{\infty}k)", R"(\prod_{1}^{5}k)",
         R"(\begin{pmatrix}1&2\\3\end{pmatrix})", R"(\det{x})", "2^{T}",
         "x^2==4", R"(\begin{cases}x+y\end{cases})", "x<>2", R"(\min{})",
+        R"(\operatorname{foo}(1))", "x+y=2,",
         R"(\min_{x}{x^2},\;x)", R"(\frac{dy}{dt}=y)", R"(\newcommand{x}{1})",
         R"(\frac{d^2y}{dt^2}=-y,\;y(0)=0,\;t\in[0,1])",
         "x+1 trailing"};

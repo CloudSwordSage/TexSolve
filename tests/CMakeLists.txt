@@ -31,6 +31,7 @@ add_test(NAME equation_tests COMMAND texsolve_solver_tests
 add_test(NAME optimization_tests COMMAND texsolve_solver_tests
   --run_test=explicit_optimization_backend_capabilities_are_enforced,optimization_does_not_report_ceres_iteration_limit_as_success,nlopt_and_sundials_paths_report_structured_metadata)
 add_test(NAME ode_tests COMMAND texsolve_solver_tests --run_test=high_order_and_system_ode_are_normalized)
+add_test(NAME regression_tests COMMAND texsolve_solver_tests --run_test=regression_findings_fixes)
 
 add_executable(texsolve_limit_tests limit_tests.cpp)
 target_link_libraries(texsolve_limit_tests PRIVATE TexSolve::static TexSolveThirdParty::all)

@@ -429,6 +429,146 @@ BOOST_AUTO_TEST_CASE(high_order_and_system_ode_are_normalized) {
     texsolve_context_destroy(context);
 }
 
+BOOST_AUTO_TEST_CASE(regression_findings_fixes) {
+    texsolve_context *context = nullptr;
+    BOOST_REQUIRE_EQUAL(texsolve_context_create(&context), TEXSOLVE_STATUS_OK);
+    auto *rank = run(context, R"(\operatorname{rank}\begin{pmatrix}1&2\\2&4\end{pmatrix})",
+                     TEXSOLVE_OPERATION_LINEAR_ALGEBRA);
+    BOOST_TEST(text(texsolve_result_exact_latex(rank)) == "1");
+    texsolve_result_destroy(rank);
+
+    const std::string rank_input = R"(\operatorname{rank}\begin{pmatrix}1&2\\2&4\end{pmatrix})";
+    texsolve_request armadillo_request{};
+    armadillo_request.struct_size = sizeof(armadillo_request);
+    armadillo_request.abi_version = TEXSOLVE_ABI_VERSION;
+    armadillo_request.operation = TEXSOLVE_OPERATION_LINEAR_ALGEBRA;
+    armadillo_request.linear_algebra_backend = TEXSOLVE_LINEAR_ALGEBRA_ARMADILLO;
+    armadillo_request.latex = {rank_input.data(), rank_input.size()};
+    texsolve_result *armadillo_rank = nullptr;
+    BOOST_REQUIRE_EQUAL(texsolve_execute(context, &armadillo_request, &armadillo_rank), TEXSOLVE_STATUS_OK);
+    BOOST_TEST(text(texsolve_result_exact_latex(armadillo_rank)) == "1");
+    texsolve_result_destroy(armadillo_rank);
+
+    const std::string mismatch_input = R"(\begin{pmatrix}1&2\\3&4\end{pmatrix}\begin{pmatrix}1&2&3\end{pmatrix})";
+    texsolve_request mismatch_request{};
+    mismatch_request.struct_size = sizeof(mismatch_request);
+    mismatch_request.abi_version = TEXSOLVE_ABI_VERSION;
+    mismatch_request.operation = TEXSOLVE_OPERATION_LINEAR_ALGEBRA;
+    mismatch_request.latex = {mismatch_input.data(), mismatch_input.size()};
+    texsolve_result *mismatch_result = nullptr;
+    BOOST_TEST(texsolve_execute(context, &mismatch_request, &mismatch_result) == TEXSOLVE_STATUS_SEMANTIC_ERROR);
+    BOOST_REQUIRE(mismatch_result != nullptr);
+    BOOST_TEST(text(texsolve_result_name(mismatch_result)).empty());
+    BOOST_TEST(texsolve_result_diagnostic_count(mismatch_result) == 1u);
+    texsolve_diagnostic diagnostic{};
+    diagnostic.struct_size = sizeof(diagnostic);
+    BOOST_REQUIRE_EQUAL(texsolve_result_diagnostic(mismatch_result, 0, &diagnostic), TEXSOLVE_STATUS_OK);
+    BOOST_TEST(diagnostic.code == TEXSOLVE_DIAGNOSTIC_DIMENSION_MISMATCH);
+    texsolve_result_destroy(mismatch_result);
+
+    auto *product_inverse = run(context,
+        R"(\begin{pmatrix}1&2\\3&4\end{pmatrix}\operatorname{inv}\begin{pmatrix}1&2\\3&4\end{pmatrix})",
+        TEXSOLVE_OPERATION_LINEAR_ALGEBRA);
+    BOOST_TEST(texsolve_result_kind(product_inverse) == TEXSOLVE_RESULT_MATRIX);
+    BOOST_REQUIRE_EQUAL(texsolve_result_child_count(product_inverse), 2u);
+    const auto *first_row = texsolve_result_child(product_inverse, 0);
+    BOOST_REQUIRE_EQUAL(texsolve_result_child_count(first_row), 2u);
+    BOOST_TEST(text(texsolve_result_exact_latex(texsolve_result_child(first_row, 0))) == "1");
+    BOOST_TEST(text(texsolve_result_exact_latex(texsolve_result_child(first_row, 1))) == "0");
+    texsolve_result_destroy(product_inverse);
+
+    auto *inequality = run(context, R"(x^2\le 4)", TEXSOLVE_OPERATION_SOLVE);
+    BOOST_TEST(texsolve_result_kind(inequality) == TEXSOLVE_RESULT_SYMBOLIC);
+    BOOST_TEST(text(texsolve_result_exact_latex(inequality)) == R"(-2 \le x \le 2)");
+    texsolve_result_destroy(inequality);
+    auto *relation_set = run(context, "x+y=2,x-y=0", TEXSOLVE_OPERATION_SOLVE);
+    BOOST_TEST(texsolve_result_kind(relation_set) == TEXSOLVE_RESULT_MAPPING);
+    BOOST_REQUIRE_EQUAL(texsolve_result_child_count(relation_set), 2u);
+    texsolve_result_destroy(relation_set);
+
+    auto *cubic = run(context, "x^3=8", TEXSOLVE_OPERATION_SOLVE);
+    BOOST_REQUIRE_EQUAL(texsolve_result_child_count(cubic), 3u);
+    for (std::size_t index = 0; index < 3; ++index) {
+        const auto exact = text(texsolve_result_exact_latex(
+            texsolve_result_child(texsolve_result_child(cubic, index), 0)));
+        BOOST_TEST(exact.find(R"(\sqrt[3]{-1})") == std::string::npos);
+        BOOST_TEST(exact.find("j") == std::string::npos);
+    }
+    texsolve_result_destroy(cubic);
+
+    auto *quintic = run(context, "x^5-1=0", TEXSOLVE_OPERATION_SOLVE);
+    BOOST_REQUIRE_EQUAL(texsolve_result_child_count(quintic), 5u);
+    texsolve_result_destroy(quintic);
+    const auto start_at_one = binding("x", "1");
+    auto *quintic_local = run(context, "x^5-1=0", TEXSOLVE_OPERATION_SOLVE, &start_at_one, 1);
+    BOOST_REQUIRE_EQUAL(texsolve_result_child_count(quintic_local), 5u);
+    texsolve_result_destroy(quintic_local);
+
+    auto *absolute = run(context, R"(\left|x\right|=2)", TEXSOLVE_OPERATION_SOLVE);
+    BOOST_REQUIRE_EQUAL(texsolve_result_child_count(absolute), 2u);
+    BOOST_TEST(text(texsolve_result_exact_latex(
+        texsolve_result_child(texsolve_result_child(absolute, 0), 0))) == "-2");
+    BOOST_TEST(text(texsolve_result_exact_latex(
+        texsolve_result_child(texsolve_result_child(absolute, 1), 0))) == "2");
+    texsolve_result_destroy(absolute);
+
+    auto *no_solution = run(context, R"(\frac{1}{x}=0)", TEXSOLVE_OPERATION_SOLVE);
+    BOOST_TEST(texsolve_result_kind(no_solution) == TEXSOLVE_RESULT_ROOT_SET);
+    BOOST_TEST(texsolve_result_child_count(no_solution) == 0u);
+    texsolve_result_destroy(no_solution);
+    auto *contradiction = run(context, "x+1=x", TEXSOLVE_OPERATION_SOLVE);
+    BOOST_TEST(texsolve_result_kind(contradiction) == TEXSOLVE_RESULT_ROOT_SET);
+    BOOST_TEST(texsolve_result_child_count(contradiction) == 0u);
+    texsolve_result_destroy(contradiction);
+    auto *identity = run(context, "0=0", TEXSOLVE_OPERATION_SOLVE);
+    BOOST_TEST(texsolve_result_kind(identity) == TEXSOLVE_RESULT_SYMBOLIC);
+    texsolve_result_destroy(identity);
+
+    auto *symbolic_product = run(context, R"(\prod_{i=1}^{x}i)", TEXSOLVE_OPERATION_PRODUCT);
+    const auto *product_domain = named_child(texsolve_result_metadata(symbolic_product), "domain");
+    BOOST_REQUIRE(product_domain != nullptr);
+    BOOST_TEST(text(texsolve_result_exact_latex(product_domain)) == R"(x \in \mathbb{Z}_{>0})");
+    texsolve_result_destroy(symbolic_product);
+
+    const auto infeasible_start = binding("x", "1");
+    const std::string infeasible = R"(\min_{x}{x^2},\;x\ge 1,\;x\le 0)";
+    texsolve_request optimize_request{};
+    optimize_request.struct_size = sizeof(optimize_request);
+    optimize_request.abi_version = TEXSOLVE_ABI_VERSION;
+    optimize_request.operation = TEXSOLVE_OPERATION_OPTIMIZE;
+    optimize_request.latex = {infeasible.data(), infeasible.size()};
+    optimize_request.bindings = &infeasible_start;
+    optimize_request.binding_count = 1;
+    optimize_request.binding_stride = sizeof(infeasible_start);
+    texsolve_result *infeasible_result = nullptr;
+    BOOST_TEST(status_for(context, optimize_request, &infeasible_result) == TEXSOLVE_STATUS_NOT_CONVERGED);
+    texsolve_result_destroy(infeasible_result);
+
+    auto *logistic = run(context, R"(\frac{dy}{dt}=y(1-y),\;y(0)=0.5,\;t\in[0,2])",
+                         TEXSOLVE_OPERATION_ODE_IVP);
+    const auto *logistic_last = texsolve_result_child(
+        logistic, texsolve_result_child_count(logistic) - 1);
+    BOOST_TEST(std::stod(text(texsolve_result_approximation(
+        texsolve_result_child(logistic_last, 1)))) == 0.880797077977882,
+        boost::test_tools::tolerance(1e-6));
+    texsolve_result_destroy(logistic);
+
+    const std::string dae = R"(\frac{dx}{dt}=y,\;x(0)=0,\;t\in[0,1])";
+    texsolve_request ode_request{};
+    ode_request.struct_size = sizeof(ode_request);
+    ode_request.abi_version = TEXSOLVE_ABI_VERSION;
+    ode_request.operation = TEXSOLVE_OPERATION_ODE_IVP;
+    ode_request.latex = {dae.data(), dae.size()};
+    texsolve_result *dae_result = nullptr;
+    BOOST_TEST(texsolve_execute(context, &ode_request, &dae_result) == TEXSOLVE_STATUS_UNSUPPORTED);
+    texsolve_result_destroy(dae_result);
+    const std::string missing_initial = R"(\frac{dy}{dt}=y,\;t\in[0,1])";
+    ode_request.latex = {missing_initial.data(), missing_initial.size()};
+    BOOST_TEST(texsolve_execute(context, &ode_request, &dae_result) == TEXSOLVE_STATUS_SEMANTIC_ERROR);
+    texsolve_result_destroy(dae_result);
+    texsolve_context_destroy(context);
+}
+
 BOOST_AUTO_TEST_CASE(nlopt_and_sundials_paths_report_structured_metadata) {
     texsolve_context *context = nullptr;
     BOOST_REQUIRE_EQUAL(texsolve_context_create(&context), TEXSOLVE_STATUS_OK);

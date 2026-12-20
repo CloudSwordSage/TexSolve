@@ -546,9 +546,10 @@ texsolve_status TEXSOLVE_CALL texsolve_execute(
                                                : (parsed.diagnostic_code == TEXSOLVE_DIAGNOSTIC_NESTING_LIMIT ||
                                                   parsed.diagnostic_code == TEXSOLVE_DIAGNOSTIC_AST_NODE_LIMIT)
                                                      ? TEXSOLVE_STATUS_RESOURCE_LIMIT
-                                               : (parsed.diagnostic_code == TEXSOLVE_DIAGNOSTIC_DUPLICATE_NAME
-                                                      ? TEXSOLVE_STATUS_SEMANTIC_ERROR
-                                                      : TEXSOLVE_STATUS_PARSE_ERROR);
+                                               : (parsed.diagnostic_code == TEXSOLVE_DIAGNOSTIC_DUPLICATE_NAME ||
+                                                  parsed.diagnostic_code == TEXSOLVE_DIAGNOSTIC_INCOMPLETE_PROBLEM)
+                                                     ? TEXSOLVE_STATUS_SEMANTIC_ERROR
+                                                     : TEXSOLVE_STATUS_PARSE_ERROR;
             *out = make_error(status, parsed).release();
             return status;
         }
@@ -821,6 +822,10 @@ texsolve_status TEXSOLVE_CALL texsolve_execute(
         attach_metadata(*result, evaluated.precision_digits ? evaluated.precision_digits : precision);
         if (!evaluated.error_estimate.empty()) {
             append_real(*result->metadata, "error_estimate", std::move(evaluated.error_estimate));
+        }
+        if (!evaluated.domain.empty()) {
+            result->metadata->children.push_back(
+                make_node(TEXSOLVE_RESULT_SYMBOLIC, "domain", std::move(evaluated.domain)));
         }
         link_tree(*result);
         *out = result.release();
