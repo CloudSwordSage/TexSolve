@@ -63,6 +63,9 @@ target_link_libraries(texsolve_static PUBLIC
   intl)
 
 if(TEXSOLVE_BUILD_CLI)
+  # REQ-014 keeps the CLI dynamically linked to texsolve.dll. The install rules
+  # below copy the matching UCRT64 runtime DLLs next to the binaries so an
+  # installed tree runs without a system-wide MSYS2 installation.
   add_executable(texsolve_cli src/cli.cpp src/parser.cpp src/i18n.cpp)
   add_dependencies(texsolve_cli texsolve_translations)
   set_target_properties(texsolve_cli PROPERTIES OUTPUT_NAME texsolve)
@@ -114,6 +117,26 @@ if(TEXSOLVE_ENABLE_INSTALL)
   endif()
   if(TEXSOLVE_BUILD_MCP)
     install(TARGETS texsolve_mcp RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+  endif()
+  if(MINGW)
+    # The CLI is dynamically linked by design (REQ-014); its recursive UCRT64
+    # runtime dependencies must travel with the installation. DLLs are copied
+    # from the compiler's bin directory, which is the supported runtime.
+    get_filename_component(_texsolve_mingw_bin "${CMAKE_CXX_COMPILER}" DIRECTORY)
+    foreach(_runtime_dll IN ITEMS
+        libgcc_s_seh-1.dll
+        libwinpthread-1.dll
+        libstdc++-6.dll
+        libintl-8.dll
+        libiconv-2.dll
+        libgfortran-5.dll
+        libquadmath-0.dll)
+      if(NOT EXISTS "${_texsolve_mingw_bin}/${_runtime_dll}")
+        message(FATAL_ERROR "Required UCRT64 runtime DLL is missing: ${_texsolve_mingw_bin}/${_runtime_dll}")
+      endif()
+      install(FILES "${_texsolve_mingw_bin}/${_runtime_dll}"
+        DESTINATION ${CMAKE_INSTALL_BINDIR})
+    endforeach()
   endif()
   install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
   set(TEXSOLVE_ARCHIVE_FILENAMES)

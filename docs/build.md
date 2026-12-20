@@ -22,13 +22,15 @@ bash -c 'ctest --test-dir build_gcc --output-on-failure'
 |---|---|---|---|
 | `texsolve_shared` | `texsolve.dll` + import library | `TexSolve::shared` | 导出 C ABI |
 | `texsolve_static` | `libtexsolve_static.a` | `TexSolve::static` | 定义 `TEXSOLVE_STATIC` |
-| `texsolve_cli` | `texsolve.exe` | 无库别名 | 默认链接 shared |
+| `texsolve_cli` | `texsolve.exe` | 无库别名 | 默认链接 shared，安装时携带 UCRT64 运行时 DLL |
 | `texsolve_mcp_core` | `libtexsolve_mcp_core.a` | 不安装 | MCP 协议、JSON、工具与 Context 管理 |
 | `texsolve_mcp` | `texsolve-mcp.exe` | 无库别名 | 静态链接数学引擎的 MCP stdio 服务器 |
 | `texsolve_tests` | 测试可执行文件集合 | 不安装 | CTest 注册 |
 | `texsolve_static_consumer` | 静态 ABI smoke test | 不安装 | 验证同一公开头 |
 
 shared/static 必须复用同一 object library 或同一源码清单，避免实现分叉。公共 include 路径只暴露 `include/`；内部 AST 和适配器头位于 `src/`，不得安装。
+
+`texsolve-mcp.exe` 静态链接 `TexSolve::static` 及 GCC/GetText 运行时。`texsolve.exe` 与 `texsolve.dll` 按 REQ-014 保持动态链接；安装规则会把 `libgcc_s_seh-1.dll`、`libwinpthread-1.dll`、`libstdc++-6.dll`、`libintl-8.dll`、`libiconv-2.dll`、`libgfortran-5.dll`、`libquadmath-0.dll` 复制到 `<prefix>/bin`，因此安装树可在没有系统 MSYS2 的机器上直接运行 CLI 和动态消费者。
 
 ## 3. 离线第三方依赖
 
@@ -78,6 +80,13 @@ MCP 目标与 CLI、测试目标相互独立。关闭 `TEXSOLVE_BUILD_MCP` 不�
 <prefix>/bin/texsolve.exe
 <prefix>/bin/texsolve-mcp.exe
 <prefix>/bin/texsolve.dll
+<prefix>/bin/libgcc_s_seh-1.dll
+<prefix>/bin/libwinpthread-1.dll
+<prefix>/bin/libstdc++-6.dll
+<prefix>/bin/libintl-8.dll
+<prefix>/bin/libiconv-2.dll
+<prefix>/bin/libgfortran-5.dll
+<prefix>/bin/libquadmath-0.dll
 <prefix>/lib/libtexsolve.dll.a
 <prefix>/lib/libtexsolve_static.a
 <prefix>/include/texsolve/texsolve.h
