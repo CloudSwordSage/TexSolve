@@ -26,22 +26,17 @@ runs:
       run: |
         set -euo pipefail
 
-        cmake \
-          -G Ninja \
-          -S . \
-          -B build_gcc \
-          -DCMAKE_BUILD_TYPE=Release
+        cmake --preset gcc-release
 
         cmake \
-          --build build_gcc \
+          --build --preset gcc-release \
           --parallel "$(nproc)"
 
         ctest \
-          --test-dir build_gcc \
-          --output-on-failure
+          --preset gcc-release
 
         cmake \
-          --install build_gcc \
+          --install build/gcc-release \
           --prefix package
 
         echo "Collecting UCRT64 runtime DLL dependencies..."

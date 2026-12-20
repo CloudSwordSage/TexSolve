@@ -10,13 +10,13 @@
 #define TEXSOLVE_ABI_VERSION 1u
 
 #if defined(_WIN32) && !defined(TEXSOLVE_STATIC)
-#  if defined(TEXSOLVE_BUILDING_DLL)
-#    define TEXSOLVE_API __declspec(dllexport)
-#  else
-#    define TEXSOLVE_API __declspec(dllimport)
-#  endif
+#if defined(TEXSOLVE_BUILDING_DLL)
+#define TEXSOLVE_API __declspec(dllexport)
 #else
-#  define TEXSOLVE_API
+#define TEXSOLVE_API __declspec(dllimport)
+#endif
+#else
+#define TEXSOLVE_API
 #endif
 #define TEXSOLVE_CALL
 
@@ -157,88 +157,92 @@ enum {
 };
 
 typedef struct texsolve_string_view {
-    const char *data;
-    size_t size;
+        const char * data;
+        size_t size;
 } texsolve_string_view;
 
 typedef struct texsolve_binding {
-    uint32_t struct_size;
-    texsolve_string_view name;
-    texsolve_string_view value_latex;
-    texsolve_string_view lower_latex;
-    texsolve_string_view upper_latex;
+        uint32_t struct_size;
+        texsolve_string_view name;
+        texsolve_string_view value_latex;
+        texsolve_string_view lower_latex;
+        texsolve_string_view upper_latex;
 } texsolve_binding;
 
 #define TEXSOLVE_BINDING_V1_SIZE ((uint32_t)sizeof(texsolve_binding))
 
 typedef struct texsolve_request {
-    uint32_t struct_size;
-    uint32_t abi_version;
-    int32_t operation;
-    uint32_t precision_digits;
-    uint32_t max_iterations;
-    uint32_t deadline_ms;
-    uint32_t max_input_bytes;
-    uint32_t max_nesting_depth;
-    uint32_t max_ast_nodes;
-    int32_t symbolic_backend;
-    int32_t linear_algebra_backend;
-    int32_t integration_backend;
-    int32_t optimization_backend;
-    int32_t optimization_kind;
-    texsolve_string_view latex;
-    const texsolve_binding *bindings;
-    size_t binding_count;
-    size_t binding_stride;
-    const texsolve_string_view *residuals;
-    size_t residual_count;
+        uint32_t struct_size;
+        uint32_t abi_version;
+        int32_t operation;
+        uint32_t precision_digits;
+        uint32_t max_iterations;
+        uint32_t deadline_ms;
+        uint32_t max_input_bytes;
+        uint32_t max_nesting_depth;
+        uint32_t max_ast_nodes;
+        int32_t symbolic_backend;
+        int32_t linear_algebra_backend;
+        int32_t integration_backend;
+        int32_t optimization_backend;
+        int32_t optimization_kind;
+        texsolve_string_view latex;
+        const texsolve_binding * bindings;
+        size_t binding_count;
+        size_t binding_stride;
+        const texsolve_string_view * residuals;
+        size_t residual_count;
 } texsolve_request;
 
 #define TEXSOLVE_REQUEST_V1_SIZE ((uint32_t)sizeof(texsolve_request))
 
 typedef struct texsolve_context_options {
-    uint32_t struct_size;
-    uint32_t abi_version;
-    uint32_t precision_digits;
-    uint32_t max_iterations;
-    uint32_t deadline_ms;
-    uint32_t max_input_bytes;
-    uint32_t max_nesting_depth;
-    uint32_t max_ast_nodes;
-    int32_t symbolic_backend;
-    int32_t linear_algebra_backend;
-    int32_t integration_backend;
-    int32_t optimization_backend;
+        uint32_t struct_size;
+        uint32_t abi_version;
+        uint32_t precision_digits;
+        uint32_t max_iterations;
+        uint32_t deadline_ms;
+        uint32_t max_input_bytes;
+        uint32_t max_nesting_depth;
+        uint32_t max_ast_nodes;
+        int32_t symbolic_backend;
+        int32_t linear_algebra_backend;
+        int32_t integration_backend;
+        int32_t optimization_backend;
 } texsolve_context_options;
 
-#define TEXSOLVE_CONTEXT_OPTIONS_V1_SIZE ((uint32_t)sizeof(texsolve_context_options))
+#define TEXSOLVE_CONTEXT_OPTIONS_V1_SIZE                                       \
+    ((uint32_t)sizeof(texsolve_context_options))
 
 typedef struct texsolve_diagnostic {
-    uint32_t struct_size;
-    int32_t severity;
-    int32_t code;
-    size_t begin_byte;
-    size_t end_byte;
-    texsolve_string_view message;
+        uint32_t struct_size;
+        int32_t severity;
+        int32_t code;
+        size_t begin_byte;
+        size_t end_byte;
+        texsolve_string_view message;
 } texsolve_diagnostic;
 
-#define TEXSOLVE_DIAGNOSTIC_V1_MIN_SIZE \
-    ((uint32_t)(offsetof(texsolve_diagnostic, message) + sizeof(texsolve_string_view)))
+#define TEXSOLVE_DIAGNOSTIC_V1_MIN_SIZE                                        \
+    ((uint32_t)(offsetof(texsolve_diagnostic, message) +                       \
+                sizeof(texsolve_string_view)))
 
 /** Return the stable C ABI version. Returns: ABI version number. */
 TEXSOLVE_API uint32_t TEXSOLVE_CALL texsolve_abi_version(void);
 
 /**
  * Create an independent persistent calculation session.
- * Definitions and configuration survive repeated texsolve_execute calls on this context.
- * Each context owns isolated state and may be destroyed independently.
+ * Definitions and configuration survive repeated texsolve_execute calls on this
+ * context. Each context owns isolated state and may be destroyed independently.
  * Args: out: Receives the allocated context.
  * Returns: TEXSOLVE_STATUS_OK or an error status.
  */
-TEXSOLVE_API texsolve_status TEXSOLVE_CALL texsolve_context_create(texsolve_context **out);
+TEXSOLVE_API texsolve_status TEXSOLVE_CALL
+texsolve_context_create(texsolve_context ** out);
 
 /** Destroy a context. Args: ctx: Context or NULL. */
-TEXSOLVE_API void TEXSOLVE_CALL texsolve_context_destroy(texsolve_context *ctx);
+TEXSOLVE_API void TEXSOLVE_CALL
+texsolve_context_destroy(texsolve_context * ctx);
 
 /**
  * Replace persistent context defaults atomically.
@@ -246,57 +250,78 @@ TEXSOLVE_API void TEXSOLVE_CALL texsolve_context_destroy(texsolve_context *ctx);
  * Returns: TEXSOLVE_STATUS_OK or validation error.
  */
 TEXSOLVE_API texsolve_status TEXSOLVE_CALL texsolve_context_configure(
-    texsolve_context *ctx, const texsolve_context_options *options);
+    texsolve_context * ctx,
+    const texsolve_context_options * options
+);
 
 /**
  * Copy definitions and configuration into a result tree.
  * Args: ctx: Context. out: Receives owned result.
  * Returns: TEXSOLVE_STATUS_OK or error.
  */
-TEXSOLVE_API texsolve_status TEXSOLVE_CALL texsolve_context_snapshot(
-    const texsolve_context *ctx, texsolve_result **out);
+TEXSOLVE_API texsolve_status TEXSOLVE_CALL
+texsolve_context_snapshot(const texsolve_context * ctx, texsolve_result ** out);
 
-/** Clear this context's definitions while preserving its configuration. Returns: Status. */
-TEXSOLVE_API texsolve_status TEXSOLVE_CALL texsolve_context_reset(texsolve_context *ctx);
+/** Clear this context's definitions while preserving its configuration.
+ * Returns: Status. */
+TEXSOLVE_API texsolve_status TEXSOLVE_CALL
+texsolve_context_reset(texsolve_context * ctx);
 
 /**
  * Submit one request to a persistent context.
- * Successful definitions are available to later submissions on the same context.
- * Request overrides and bindings affect only this submission.
- * Args: ctx: Context. request: Request. out: Result.
- * Returns: Status.
+ * Successful definitions are available to later submissions on the same
+ * context. Request overrides and bindings affect only this submission. Args:
+ * ctx: Context. request: Request. out: Result. Returns: Status.
  */
 TEXSOLVE_API texsolve_status TEXSOLVE_CALL texsolve_execute(
-    texsolve_context *ctx, const texsolve_request *request, texsolve_result **out);
+    texsolve_context * ctx,
+    const texsolve_request * request,
+    texsolve_result ** out
+);
 
 /** Destroy a result tree. Args: result: Result or NULL. */
-TEXSOLVE_API void TEXSOLVE_CALL texsolve_result_destroy(texsolve_result *result);
+TEXSOLVE_API void TEXSOLVE_CALL
+texsolve_result_destroy(texsolve_result * result);
 
 /** Return result status. Returns: Status or INVALID_ARGUMENT for NULL. */
-TEXSOLVE_API texsolve_status TEXSOLVE_CALL texsolve_result_status(const texsolve_result *result);
+TEXSOLVE_API texsolve_status TEXSOLVE_CALL
+texsolve_result_status(const texsolve_result * result);
 /** Return result kind. Returns: Stable kind or NONE for NULL. */
-TEXSOLVE_API int32_t TEXSOLVE_CALL texsolve_result_kind(const texsolve_result *result);
+TEXSOLVE_API int32_t TEXSOLVE_CALL
+texsolve_result_kind(const texsolve_result * result);
 /** Return borrowed result name. Returns: View valid for the result lifetime. */
-TEXSOLVE_API texsolve_string_view TEXSOLVE_CALL texsolve_result_name(const texsolve_result *result);
+TEXSOLVE_API texsolve_string_view TEXSOLVE_CALL
+texsolve_result_name(const texsolve_result * result);
 /** Return borrowed exact LaTeX. Returns: View valid for the result lifetime. */
-TEXSOLVE_API texsolve_string_view TEXSOLVE_CALL texsolve_result_exact_latex(const texsolve_result *result);
-/** Return borrowed approximation. Returns: View valid for the result lifetime. */
-TEXSOLVE_API texsolve_string_view TEXSOLVE_CALL texsolve_result_approximation(const texsolve_result *result);
-/** Return borrowed backend name. Returns: View valid for the result lifetime. */
-TEXSOLVE_API texsolve_string_view TEXSOLVE_CALL texsolve_result_backend(const texsolve_result *result);
+TEXSOLVE_API texsolve_string_view TEXSOLVE_CALL
+texsolve_result_exact_latex(const texsolve_result * result);
+/** Return borrowed approximation. Returns: View valid for the result lifetime.
+ */
+TEXSOLVE_API texsolve_string_view TEXSOLVE_CALL
+texsolve_result_approximation(const texsolve_result * result);
+/** Return borrowed backend name. Returns: View valid for the result lifetime.
+ */
+TEXSOLVE_API texsolve_string_view TEXSOLVE_CALL
+texsolve_result_backend(const texsolve_result * result);
 /** Return direct mathematical child count. Returns: Zero for NULL. */
-TEXSOLVE_API size_t TEXSOLVE_CALL texsolve_result_child_count(const texsolve_result *result);
-/** Return borrowed child. Args: result: Parent. index: Child index. Returns: Child or NULL. */
-TEXSOLVE_API const texsolve_result *TEXSOLVE_CALL texsolve_result_child(
-    const texsolve_result *result, size_t index);
+TEXSOLVE_API size_t TEXSOLVE_CALL
+texsolve_result_child_count(const texsolve_result * result);
+/** Return borrowed child. Args: result: Parent. index: Child index. Returns:
+ * Child or NULL. */
+TEXSOLVE_API const texsolve_result * TEXSOLVE_CALL
+texsolve_result_child(const texsolve_result * result, size_t index);
 /** Return diagnostic count. Returns: Zero for NULL. */
-TEXSOLVE_API size_t TEXSOLVE_CALL texsolve_result_diagnostic_count(const texsolve_result *result);
+TEXSOLVE_API size_t TEXSOLVE_CALL
+texsolve_result_diagnostic_count(const texsolve_result * result);
 /** Copy one diagnostic. Returns: Status. */
 TEXSOLVE_API texsolve_status TEXSOLVE_CALL texsolve_result_diagnostic(
-    const texsolve_result *result, size_t index, texsolve_diagnostic *out);
+    const texsolve_result * result,
+    size_t index,
+    texsolve_diagnostic * out
+);
 /** Return borrowed metadata. Returns: Metadata node or NULL. */
-TEXSOLVE_API const texsolve_result *TEXSOLVE_CALL texsolve_result_metadata(
-    const texsolve_result *result);
+TEXSOLVE_API const texsolve_result * TEXSOLVE_CALL
+texsolve_result_metadata(const texsolve_result * result);
 
 #ifdef __cplusplus
 }

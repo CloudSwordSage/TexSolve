@@ -9,7 +9,7 @@ target_link_libraries(texsolve_abi_cpp PRIVATE TexSolve::static)
 add_test(NAME abi_tests_cpp COMMAND texsolve_abi_cpp)
 
 add_executable(texsolve_parser_tests parser_tests.cpp)
-target_include_directories(texsolve_parser_tests PRIVATE "${PROJECT_SOURCE_DIR}/src")
+target_include_directories(texsolve_parser_tests PRIVATE "${PROJECT_SOURCE_DIR}/include")
 target_link_libraries(texsolve_parser_tests PRIVATE TexSolve::static TexSolveThirdParty::all)
 add_test(NAME parser_tests COMMAND texsolve_parser_tests)
 
@@ -46,7 +46,7 @@ set_tests_properties(cli_tests PROPERTIES
   ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:texsolve_shared>")
 
 add_executable(texsolve_repl_line_editor_tests repl_line_editor_tests.cpp)
-target_include_directories(texsolve_repl_line_editor_tests PRIVATE "${PROJECT_SOURCE_DIR}/src")
+target_include_directories(texsolve_repl_line_editor_tests PRIVATE "${PROJECT_SOURCE_DIR}/include")
 add_test(NAME repl_line_editor_tests COMMAND texsolve_repl_line_editor_tests)
 
 add_test(NAME documentation_traceability
@@ -55,7 +55,7 @@ add_test(NAME documentation_traceability
 if(TEXSOLVE_BUILD_MCP)
   add_executable(texsolve_mcp_tests mcp_tests.cpp)
   target_link_libraries(texsolve_mcp_tests PRIVATE texsolve_mcp_core)
-  target_compile_options(texsolve_mcp_tests PRIVATE -Wall -Wextra -Wpedantic)
+  texsolve_enable_warnings(texsolve_mcp_tests)
   add_test(NAME mcp_protocol_tests COMMAND texsolve_mcp_tests $<TARGET_FILE:texsolve_mcp>)
   add_test(NAME mcp_dependency_check
     COMMAND ${CMAKE_COMMAND}
