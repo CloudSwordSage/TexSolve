@@ -7,6 +7,10 @@
 #include <map>
 #include <string>
 
+namespace SymEngine {
+class Basic;
+}
+
 namespace texsolve {
 
 struct Evaluation {
@@ -18,6 +22,7 @@ struct Evaluation {
     std::string backend;
     std::string message;
     std::string error_estimate;
+    std::string domain;
     std::string name;
     uint32_t precision_digits = 0;
     int32_t real_kind = 0;
@@ -57,6 +62,11 @@ Evaluation evaluate(const Node &root, int32_t operation, int32_t symbolic_backen
  */
 std::string to_backend_syntax(const Node &node,
                               const std::map<std::string, Node> *real_bindings = nullptr);
+
+/**
+ * Render a SymEngine expression as LaTeX using the documented imaginary unit.
+ */
+std::string symengine_latex(const SymEngine::Basic &expression);
 
 }  // namespace texsolve
 

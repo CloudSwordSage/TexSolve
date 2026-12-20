@@ -430,6 +430,18 @@ void test_calculations(texsolve::mcp::McpServer& server) {
         trajectory != nullptr && metadata_precision(*trajectory) == "20",
         "ODE reports the requested precision"
     );
+
+    texsolve::mcp::Json infeasible = texsolve::mcp::Json::object();
+    infeasible.set("expression", "\\min_{x}{x^2},\\;x\\ge 1,\\;x\\le 0");
+    texsolve::mcp::Json infeasible_bindings = texsolve::mcp::Json::object();
+    infeasible_bindings.set("x", "1");
+    infeasible.set("bindings", std::move(infeasible_bindings));
+    response = call_tool(server, "texsolve_optimize", std::move(infeasible), 13);
+    expect(is_tool_error(response), "infeasible optimization is not reported as converged");
+    expect(
+        first_text(response).find("NOT_CONVERGED") != std::string::npos,
+        "infeasible optimization reports non-convergence"
+    );
 }
 
 void test_tool_validation(texsolve::mcp::McpServer& server) {
@@ -473,6 +485,15 @@ void test_tool_validation(texsolve::mcp::McpServer& server) {
     solve_arguments.set("bindings", texsolve::mcp::Json::object());
     response = call_tool(server, "texsolve_solve", std::move(solve_arguments));
     expect(!is_tool_error(response), "solve accepts an optional empty bindings object");
+
+    texsolve::mcp::Json missing_context = texsolve::mcp::Json::object();
+    missing_context.set("expression", "a:=1");
+    response = call_tool(server, "texsolve_define", std::move(missing_context));
+    expect(is_tool_error(response), "texsolve_define requires context_id");
+    expect(
+        first_text(response).find("context_id") != std::string::npos,
+        "texsolve_define missing context_id error names the argument"
+    );
 }
 
 void test_contexts(texsolve::mcp::McpServer& server) {

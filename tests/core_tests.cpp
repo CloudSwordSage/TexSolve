@@ -33,6 +33,17 @@ texsolve_result *execute(texsolve_context *context, std::string_view latex,
     return result;
 }
 
+texsolve_status status_of(texsolve_context *context, std::string_view latex) {
+    texsolve_request request{};
+    request.struct_size = sizeof(request);
+    request.abi_version = TEXSOLVE_ABI_VERSION;
+    request.latex = {latex.data(), latex.size()};
+    texsolve_result *result = nullptr;
+    const auto status = texsolve_execute(context, &request, &result);
+    texsolve_result_destroy(result);
+    return status;
+}
+
 BOOST_AUTO_TEST_CASE(limits_and_integrals_follow_analytic_then_numeric_policy) {
     texsolve_context *context = nullptr;
     BOOST_REQUIRE_EQUAL(texsolve_context_create(&context), TEXSOLVE_STATUS_OK);
@@ -90,6 +101,129 @@ BOOST_AUTO_TEST_CASE(limits_and_integrals_follow_analytic_then_numeric_policy) {
     texsolve_context_destroy(context);
 }
 
+
+BOOST_AUTO_TEST_CASE(regression_limits_integrals_and_evaluation_fixes) {
+    texsolve_context *context = nullptr;
+    BOOST_REQUIRE_EQUAL(texsolve_context_create(&context), TEXSOLVE_STATUS_OK);
+
+    auto *abs_right = execute(context, R"(\lim_{x\to 0^+}\frac{x}{\left|x\right|})");
+    BOOST_TEST(text(texsolve_result_exact_latex(abs_right)) == "1");
+    texsolve_result_destroy(abs_right);
+    auto *abs_left = execute(context, R"(\lim_{x\to 0^-}\frac{x}{\left|x\right|})");
+    BOOST_TEST(text(texsolve_result_exact_latex(abs_left)) == "-1");
+    texsolve_result_destroy(abs_left);
+    auto *squeeze = execute(context, R"(\lim_{x\to 0}x\sin{\frac{1}{x}})");
+    BOOST_TEST(text(texsolve_result_exact_latex(squeeze)) == "0");
+    texsolve_result_destroy(squeeze);
+    auto *euler = execute(context, R"(\lim_{x\to\infty}(1+\frac{1}{x})^x)");
+    BOOST_TEST(text(texsolve_result_exact_latex(euler)) == "e");
+    texsolve_result_destroy(euler);
+    auto *euler_zero = execute(context, R"(\lim_{x\to 0}(1+x)^{\frac{1}{x}})");
+    BOOST_TEST(text(texsolve_result_exact_latex(euler_zero)) == "e");
+    texsolve_result_destroy(euler_zero);
+    auto *nested_fraction = execute(context, R"(\lim_{x\to 0}\frac{1}{\frac{\sin{x}}{x}})");
+    BOOST_TEST(text(texsolve_result_exact_latex(nested_fraction)) == "1");
+    texsolve_result_destroy(nested_fraction);
+    auto *exponential_growth = execute(context, R"(\lim_{x\to\infty}\frac{x^2}{e^x})");
+    BOOST_TEST(text(texsolve_result_exact_latex(exponential_growth)) == "0");
+    texsolve_result_destroy(exponential_growth);
+    auto *exponential_infinity = execute(context, R"(\lim_{x\to\infty}e^x)");
+    BOOST_TEST(text(texsolve_result_exact_latex(exponential_infinity)) == R"(\infty)");
+    texsolve_result_destroy(exponential_infinity);
+    BOOST_TEST(status_of(context, R"(\lim_{x\to\infty}x\sin{x})") == TEXSOLVE_STATUS_SEMANTIC_ERROR);
+    BOOST_TEST(status_of(context, R"(\lim_{x\to\infty}x\cos{x})") == TEXSOLVE_STATUS_SEMANTIC_ERROR);
+    BOOST_TEST(status_of(context, R"(\lim_{x\to 0}\sin{\frac{1}{x}})") == TEXSOLVE_STATUS_SEMANTIC_ERROR);
+    BOOST_TEST(status_of(context, R"(\lim_{x\to 0}\frac{1}{x})") == TEXSOLVE_STATUS_SEMANTIC_ERROR);
+    BOOST_TEST(status_of(context, R"(\lim_{x\to 0}\frac{\sin{x}}{x^2})") == TEXSOLVE_STATUS_SEMANTIC_ERROR);
+
+    auto *double_add = execute(context, R"(\iint_{0}^{1}(x+y)\,dx\,dy)");
+    BOOST_TEST(text(texsolve_result_exact_latex(double_add)) == "1");
+    texsolve_result_destroy(double_add);
+    auto *scaled = execute(context, R"(\int 2x\,dx)", TEXSOLVE_OPERATION_INTEGRATE);
+    BOOST_TEST(text(texsolve_result_exact_latex(scaled)) == "x^2");
+    texsolve_result_destroy(scaled);
+    const struct {
+        std::string_view input;
+        std::string_view contains;
+    } integrals[] = {
+        {R"(\int \frac{1}{x}\,dx)", "log"},
+        {R"(\int \frac{1}{1+x^2}\,dx)", "atan"},
+        {R"(\int \ln{x}\,dx)", "log"},
+        {R"(\int \cos{x}^2\,dx)", "sin"},
+        {R"(\int x\cdot e^x\,dx)", "e^{x}"},
+    };
+    for (const auto &entry : integrals) {
+        auto *result = execute(context, entry.input, TEXSOLVE_OPERATION_INTEGRATE);
+        BOOST_TEST(text(texsolve_result_exact_latex(result)).find(entry.contains) != std::string::npos);
+        texsolve_result_destroy(result);
+    }
+    BOOST_TEST(status_of(context, R"(\int_{0}^{1}\frac{1}{x}\,dx)") == TEXSOLVE_STATUS_NOT_CONVERGED);
+
+    auto *log_two = execute(context, R"(\log_{2}{8})");
+    BOOST_TEST(text(texsolve_result_exact_latex(log_two)) == "3");
+    texsolve_result_destroy(log_two);
+    auto *log_ten = execute(context, R"(\log_{10}{100})");
+    BOOST_TEST(text(texsolve_result_exact_latex(log_ten)) == "2");
+    texsolve_result_destroy(log_ten);
+    auto *log_default = execute(context, R"(\log{100})");
+    BOOST_TEST(text(texsolve_result_exact_latex(log_default)) == "2");
+    texsolve_result_destroy(log_default);
+    auto *ceiling = execute(context, R"(\ceil{3.2})");
+    BOOST_TEST(text(texsolve_result_exact_latex(ceiling)) == "4");
+    texsolve_result_destroy(ceiling);
+    auto *negative_odd_root = execute(context, R"(\sqrt[3]{-8})");
+    BOOST_TEST(text(texsolve_result_exact_latex(negative_odd_root)) == "-2");
+    texsolve_result_destroy(negative_odd_root);
+    auto *empty_sum = execute(context, R"(\sum_{k=1}^{0}k)");
+    BOOST_TEST(text(texsolve_result_exact_latex(empty_sum)) == "0");
+    texsolve_result_destroy(empty_sum);
+    auto *empty_product = execute(context, R"(\prod_{k=1}^{0}k)");
+    BOOST_TEST(text(texsolve_result_exact_latex(empty_product)) == "1");
+    texsolve_result_destroy(empty_product);
+    auto *symbolic_product = execute(context, R"(\prod_{i=1}^{x}i)");
+    BOOST_REQUIRE(texsolve_result_metadata(symbolic_product) != nullptr);
+    bool found_product_domain = false;
+    for (std::size_t index = 0; index < texsolve_result_child_count(texsolve_result_metadata(symbolic_product)); ++index) {
+        const auto *child = texsolve_result_child(texsolve_result_metadata(symbolic_product), index);
+        if (text(texsolve_result_name(child)) == "domain") {
+            found_product_domain = text(texsolve_result_exact_latex(child)) == R"(x \in \mathbb{Z}_{>0})";
+        }
+    }
+    BOOST_TEST(found_product_domain);
+    texsolve_result_destroy(symbolic_product);
+    BOOST_TEST(status_of(context, R"(\frac{1}{0})") == TEXSOLVE_STATUS_SEMANTIC_ERROR);
+    BOOST_TEST(status_of(context, R"(\operatorname{foo}(1))") == TEXSOLVE_STATUS_PARSE_ERROR);
+    auto *complex_exponential = execute(context, "e^{i\\pi}");
+    BOOST_TEST(text(texsolve_result_exact_latex(complex_exponential)) == "-1");
+    texsolve_result_destroy(complex_exponential);
+    auto *imaginary_unit = execute(context, R"(\sqrt{-1})");
+    BOOST_TEST(text(texsolve_result_exact_latex(imaginary_unit)) == "i");
+    texsolve_result_destroy(imaginary_unit);
+    auto *complex_arcsine = execute(context, R"(\arcsin{2})");
+    BOOST_TEST(text(texsolve_result_exact_latex(complex_arcsine)).find("i") != std::string::npos);
+    BOOST_TEST(text(texsolve_result_approximation(complex_arcsine)).find("nan") == std::string::npos);
+    texsolve_result_destroy(complex_arcsine);
+
+    for (const int backend : {TEXSOLVE_SYMBOLIC_SYMENGINE, TEXSOLVE_SYMBOLIC_GINAC}) {
+        auto *rational = execute(context, R"(\frac{x^2-1}{x-1})",
+                                 TEXSOLVE_OPERATION_SIMPLIFY, backend);
+        const auto rational_exact = text(texsolve_result_exact_latex(rational));
+        BOOST_TEST(rational_exact.find("x") != std::string::npos);
+        BOOST_TEST(rational_exact.find("\\frac") == std::string::npos);
+        texsolve_result_destroy(rational);
+        auto *trig_identity = execute(context, R"(\sin{x}^2+\cos{x}^2)",
+                                      TEXSOLVE_OPERATION_SIMPLIFY, backend);
+        BOOST_TEST(text(texsolve_result_exact_latex(trig_identity)) == "1");
+        texsolve_result_destroy(trig_identity);
+        auto *difference = execute(context, "(x+1)^2-(x-1)^2",
+                                   TEXSOLVE_OPERATION_SIMPLIFY, backend);
+        const auto difference_exact = text(texsolve_result_exact_latex(difference));
+        BOOST_TEST(difference_exact.find("4") != std::string::npos);
+        BOOST_TEST(difference_exact.find("x") != std::string::npos);
+        texsolve_result_destroy(difference);
+    }
+    texsolve_context_destroy(context);
+}
 
 BOOST_AUTO_TEST_CASE(infinite_limits_use_asymptotic_properties_without_substituting_infinity) {
     texsolve_context *context = nullptr;

@@ -177,6 +177,22 @@ private:
             }
             return make(NodeKind::Ode, "ivp", start, pos_, std::move(clauses));
         }
+        if (relation->kind == NodeKind::Relation && starts(",")) {
+            std::vector<Node> relations;
+            relations.push_back(std::move(*relation));
+            while (consume(",")) {
+                skip_space();
+                const std::size_t relation_start = pos_;
+                auto clause_left = parse_expression();
+                if (!clause_left) return fail_node("relation list requires relations", relation_start);
+                auto clause = parse_relation_tail(std::move(*clause_left), relation_start);
+                if (!clause || clause->kind != NodeKind::Relation) {
+                    return fail_node("relation list requires relations", relation_start);
+                }
+                relations.push_back(std::move(*clause));
+            }
+            return make(NodeKind::Relation, "cases", start, pos_, std::move(relations));
+        }
         return relation;
     }
 
@@ -504,19 +520,20 @@ private:
     std::optional<Node> parse_log() {
         const std::size_t start = pos_;
         consume("\\log");
-        std::vector<Node> arguments;
+        std::optional<Node> base;
         if (consume("_")) {
-            auto base = starts("{") ? parse_group('{', '}') : std::nullopt;
+            base = starts("{") ? parse_group('{', '}') : std::nullopt;
             if (!base) return fail_node("log base requires a group", pos_);
             if (base->text == "1" || (base->kind == NodeKind::Integer && base->text == "1")) {
                 return fail_node("log base cannot be one", base->begin, 9);
             }
-            arguments.push_back(std::move(*base));
         }
         auto value = starts("{") ? parse_group('{', '}') : std::nullopt;
         if (!value) return fail_node("log requires a braced expression", pos_);
+        const std::size_t end = value->end;
+        std::vector<Node> arguments;
         arguments.push_back(std::move(*value));
-        const std::size_t end = arguments.back().end;
+        if (base) arguments.push_back(std::move(*base));
         return make(NodeKind::Call, "log", start, end, std::move(arguments));
     }
 
@@ -570,9 +587,8 @@ private:
         if (name == "rank" || name == "inv" || name == "eigenvalues" || name == "eigenvectors") {
             return parse_matrix_builtin(name, start);
         }
-        auto symbol = make(NodeKind::Symbol, "\\operatorname{" + name + "}", start, pos_);
-        if (symbol && starts("(")) return parse_call(std::move(*symbol));
-        return symbol;
+        if (starts("(")) return fail_node("unknown command", start, 2);
+        return make(NodeKind::Symbol, "\\operatorname{" + name + "}", start, pos_);
     }
 
     std::optional<Node> parse_matrix_builtin(std::string name, std::optional<std::size_t> existing_start = std::nullopt) {
