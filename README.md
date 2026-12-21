@@ -205,7 +205,7 @@ target_link_libraries(your_target PRIVATE TexSolve::static)
 ```text
 include/common/  公开头文件（安装到 include/texsolve/）
 include/texsolve/ 内部头文件（不安装）
-src/             核心实现、CLI 与 MCP
+src/             按模块子目录组织的核心实现、CLI 与 MCP
 tests/           CTest 与 smoke tests
 cmake/           CMake 辅助模块与 package 配置
 docs/            需求、设计、构建、测试文档

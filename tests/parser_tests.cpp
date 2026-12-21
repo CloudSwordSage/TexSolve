@@ -3,7 +3,7 @@
 
 #include <string_view>
 
-#include "texsolve/internal.hpp"
+#include "texsolve/core/ast.hpp"
 
 BOOST_AUTO_TEST_CASE(accepts_documented_whitelist_examples) {
     constexpr std::string_view inputs[] = {
