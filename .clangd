@@ -1,19 +1,5 @@
 CompileFlags:
   CompilationDatabase: build/gcc-release
-  Compiler: clang++
   Add:
     - '-xc++'
     - '-std=c++20'
-    # Keep these paths in sync with the MSYS2 UCRT64 GCC toolchain.
-    - '-isystem'
-    - 'D:/msys64/ucrt64/include/c++/16.2.0'
-    - '-isystem'
-    - 'D:/msys64/ucrt64/include/c++/16.2.0/x86_64-w64-mingw32'
-    - '-isystem'
-    - 'D:/msys64/ucrt64/include/c++/16.2.0/backward'
-    - '-isystem'
-    - 'D:/msys64/ucrt64/lib/gcc/x86_64-w64-mingw32/16.2.0/include'
-    - '-isystem'
-    - 'D:/msys64/ucrt64/lib/gcc/x86_64-w64-mingw32/16.2.0/include-fixed'
-    - '-isystem'
-    - 'D:/msys64/ucrt64/include'
