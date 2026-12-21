@@ -7,9 +7,9 @@
 
 #include "common/texsolve.h"
 
-#include "texsolve/mcp/json.hpp"
-#include "texsolve/mcp/server.hpp"
-#include "texsolve/mcp/tools.hpp"
+#include "texsolve/mcp/json/codec.hpp"
+#include "texsolve/mcp/protocol/server.hpp"
+#include "texsolve/mcp/tools/api.hpp"
 
 #ifdef _WIN32
 #include <windows.h>

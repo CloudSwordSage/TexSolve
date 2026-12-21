@@ -22,7 +22,7 @@
 include/
   common/            公共发布头（仅 texsolve.h），安装到 include/texsolve/
   texsolve/          内部头文件（不安装）
-src/                 实现文件（.cpp）与 MCP 实现（src/mcp/）
+src/                 按模块子目录组织的实现文件（core、parser、evaluator、solver、mcp、cli、i18n）
 tests/               CTest 测试与安装树消费者测试
 cmake/               依赖导入与 CMake package 配置
 docs/                需求、设计、构建、测试与接口文档
@@ -31,7 +31,7 @@ scripts/             第三方依赖获取与构建脚本
 third_party/         离线第三方依赖产物（不提交）
 ```
 
-内部源代码引用项目头文件时使用完整路径，例如 `#include "texsolve/internal.hpp"` 和
+内部源代码引用项目头文件时使用完整路径，例如 `#include "texsolve/core/ast.hpp"` 和
 `#include "common/texsolve.h"`。安装后的消费者使用 `#include <texsolve/texsolve.h>`。
 
 ## 3. 使用 Preset 构建
@@ -106,7 +106,7 @@ ctest --test-dir build_consumer --output-on-failure
 `clang-format` 格式化受影响文件，再提交：
 
 ```bash
-clang-format -i src/texsolve.cpp include/common/texsolve.h
+clang-format -i src/core/result.cpp include/common/texsolve.h
 ```
 
 `.clangd` 使用 `build/gcc-release/compile_commands.json`，以 `clang++` 和 C++20

@@ -108,3 +108,18 @@ Result tree 只保留公开所需数据：节点 kind、可选名称、精确 La
 | COMP-6/COMP-7/COMP-8 | REQ-002、REQ-004、REQ-005、REQ-006、REQ-007、REQ-008、REQ-009 |
 | COMP-10/CLI | REQ-010、REQ-011 |
 | CMake/安装 | REQ-012、REQ-014 |
+
+## 10. 代码组织与命名空间
+
+实现按模块分目录存放于 `src/`：`core/` 负责 C ABI 门面、结果树、请求校验、
+绑定解析、函数展开与调度；`parser/` 负责 LaTeX 解析与调试 AST；`evaluator/`
+负责符号求值、微积分、极限、数值求积与后端适配；`solver/` 负责线性代数、方程、
+不等式、优化与 ODE；`mcp/` 按 JSON、Context、协议与工具实现细分，工具实现位于
+`mcp/tools/`；`cli/` 负责参数解析、REPL 与控制台渲染；`i18n/` 负责翻译加载。
+
+模块内部头文件位于同名 `include/texsolve/<module>/` 目录，只有 `include/common/`
+对外安装。内部实现使用 `texsolve::core`、`texsolve::parser`、`texsolve::evaluator`、
+`texsolve::solver`、`texsolve::cli` 与 `texsolve::mcp::tools` 命名空间；公开 C ABI
+保持 `extern "C"`，`evaluate`、`solve_problem`、`parse_for_debug` 等跨模块入口
+保留在 `texsolve` 命名空间。MCP 的 JSON、Context 与协议类型因既有内部调用仍位于
+`texsolve::mcp`。仅在单个实现文件内使用的辅助函数、类型和别名放入匿名命名空间。

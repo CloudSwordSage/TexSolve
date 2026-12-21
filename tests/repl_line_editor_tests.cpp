@@ -1,4 +1,4 @@
-#include "texsolve/repl_line_editor.hpp"
+#include "texsolve/cli/repl_line_editor.hpp"
 
 #ifdef NDEBUG
 #undef NDEBUG
@@ -8,6 +8,8 @@
 #include <vector>
 
 int main() {
+    using texsolve::cli::ReplLineEditor;
+
     const std::vector<std::wstring> history{L"first", L"second"};
     ReplLineEditor editor;
 

@@ -2,7 +2,7 @@
 
 ## 1. 兼容性与头文件
 
-公开头在源码树中位于 `include/common/texsolve.h`，安装后重定位为 `include/texsolve/texsolve.h`，可被 C11 和 C++20 编译器包含。项目版本为 `0.1.0`，`TEXSOLVE_ABI_VERSION` 为 `1`。共享库和静态库使用同一头；静态链接方定义 `TEXSOLVE_STATIC`，构建 DLL 时定义 `TEXSOLVE_BUILDING_DLL`。
+公开头在源码树中位于 `include/common/texsolve.h`，安装后重定位为 `include/texsolve/texsolve.h`，可被 C11 和 C++20 编译器包含。项目版本为 `1.0.0`，`TEXSOLVE_ABI_VERSION` 为 `1`。共享库和静态库使用同一头；静态链接方定义 `TEXSOLVE_STATIC`，构建 DLL 时定义 `TEXSOLVE_BUILDING_DLL`。
 
 所有公开函数使用 `TEXSOLVE_API` 和 `TEXSOLVE_CALL`。Windows x64 UCRT64 下调用约定为默认 C 调用约定，符号位于 `extern "C"`。ABI 不公开 STL、异常、第三方类型、`bool` 或编译器相关枚举大小。
 

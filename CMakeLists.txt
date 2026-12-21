@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 
-project(TexSolve VERSION 0.1.0 LANGUAGES C CXX)
+project(TexSolve VERSION 1.0.0 LANGUAGES C CXX)
 
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
@@ -44,11 +44,39 @@ endforeach()
 add_custom_target(texsolve_translations ALL DEPENDS ${TEXSOLVE_TRANSLATIONS})
 
 add_library(texsolve_objects OBJECT
-  src/texsolve.cpp
-  src/parser.cpp
-  src/evaluator.cpp
-  src/solver.cpp
-  src/i18n.cpp)
+  src/core/abi.cpp
+  src/core/result.cpp
+  src/core/expansion.cpp
+  src/core/validation.cpp
+  src/core/bindings.cpp
+  src/core/execution.cpp
+  src/evaluator/common.cpp
+  src/evaluator/symbolic_integral.cpp
+  src/evaluator/rational.cpp
+  src/evaluator/asymptotic.cpp
+  src/evaluator/limit_series.cpp
+  src/evaluator/quadrature.cpp
+  src/evaluator/fold.cpp
+  src/evaluator/scalar.cpp
+  src/evaluator/integrals.cpp
+  src/evaluator/symengine.cpp
+  src/evaluator/ginac.cpp
+  src/evaluator/syntax.cpp
+  src/evaluator/entry.cpp
+  src/solver/common.cpp
+  src/solver/matrix.cpp
+  src/solver/linear.cpp
+  src/solver/linear_armadillo.cpp
+  src/solver/polynomial.cpp
+  src/solver/inequality.cpp
+  src/solver/equation.cpp
+  src/solver/radical.cpp
+  src/solver/optimization.cpp
+  src/solver/ceres.cpp
+  src/solver/ode.cpp
+  src/solver/optimization_dispatch.cpp
+  src/solver/entry.cpp
+  src/i18n/translation.cpp)
 add_dependencies(texsolve_objects texsolve_translations)
 set_target_properties(texsolve_objects PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(texsolve_objects PRIVATE "${PROJECT_SOURCE_DIR}/include")
@@ -56,8 +84,28 @@ target_link_libraries(texsolve_objects PRIVATE TexSolveThirdParty::all Intl::Int
 texsolve_enable_warnings(texsolve_objects)
 target_compile_definitions(texsolve_objects PRIVATE TEXSOLVE_BUILDING_DLL)
 
-add_library(texsolve_shared SHARED $<TARGET_OBJECTS:texsolve_objects>)
-add_library(texsolve_static STATIC $<TARGET_OBJECTS:texsolve_objects>)
+# Parser objects are shared by the libraries and the CLI. They do not call the
+# exported C ABI, so they intentionally see the public header's default
+# dllimport declarations; revisit this if parser code starts calling it.
+add_library(texsolve_parser_objects OBJECT
+  src/parser/ast.cpp
+  src/parser/entry.cpp
+  src/parser/request.cpp
+  src/parser/expression.cpp
+  src/parser/commands.cpp
+  src/parser/calculus.cpp
+  src/parser/lexer.cpp)
+set_target_properties(texsolve_parser_objects PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_include_directories(texsolve_parser_objects PRIVATE "${PROJECT_SOURCE_DIR}/include")
+target_link_libraries(texsolve_parser_objects PRIVATE TexSolveThirdParty::all)
+texsolve_enable_warnings(texsolve_parser_objects)
+
+add_library(texsolve_shared SHARED
+  $<TARGET_OBJECTS:texsolve_objects>
+  $<TARGET_OBJECTS:texsolve_parser_objects>)
+add_library(texsolve_static STATIC
+  $<TARGET_OBJECTS:texsolve_objects>
+  $<TARGET_OBJECTS:texsolve_parser_objects>)
 add_library(TexSolve::shared ALIAS texsolve_shared)
 add_library(TexSolve::static ALIAS texsolve_static)
 set_target_properties(texsolve_shared PROPERTIES OUTPUT_NAME texsolve PREFIX "" EXPORT_NAME shared)
@@ -83,7 +131,16 @@ if(TEXSOLVE_BUILD_CLI)
   # REQ-014 keeps the CLI dynamically linked to texsolve.dll. The install rules
   # below copy the matching UCRT64 runtime DLLs next to the binaries so an
   # installed tree runs without a system-wide MSYS2 installation.
-  add_executable(texsolve_cli src/cli.cpp src/parser.cpp src/i18n.cpp)
+  add_executable(texsolve_cli
+    src/cli/entry.cpp
+    src/cli/options.cpp
+    src/cli/render.cpp
+    src/cli/console.cpp
+    src/cli/repl.cpp
+    src/cli/execute.cpp
+    src/cli/run.cpp
+    $<TARGET_OBJECTS:texsolve_parser_objects>
+    src/i18n/translation.cpp)
   add_dependencies(texsolve_cli texsolve_translations)
   set_target_properties(texsolve_cli PROPERTIES OUTPUT_NAME texsolve)
   target_link_libraries(texsolve_cli PRIVATE TexSolve::shared TexSolveThirdParty::all Intl::Intl)
@@ -93,10 +150,17 @@ endif()
 
 if(TEXSOLVE_BUILD_MCP)
   add_library(texsolve_mcp_core STATIC
-    src/mcp/json.cpp
-    src/mcp/context_store.cpp
-    src/mcp/tools.cpp
-    src/mcp/server.cpp)
+    src/mcp/json/codec.cpp
+    src/mcp/context/store.cpp
+    src/mcp/tools/support.cpp
+    src/mcp/tools/schemas.cpp
+    src/mcp/tools/catalog.cpp
+    src/mcp/tools/argument_reader.cpp
+    src/mcp/tools/result_render.cpp
+    src/mcp/tools/calculation.cpp
+    src/mcp/tools/context.cpp
+    src/mcp/tools/api.cpp
+    src/mcp/protocol/server.cpp)
   target_include_directories(texsolve_mcp_core PUBLIC "${PROJECT_SOURCE_DIR}/include")
   target_link_libraries(texsolve_mcp_core PUBLIC TexSolve::static)
   texsolve_enable_warnings(texsolve_mcp_core)
@@ -108,7 +172,7 @@ if(TEXSOLVE_BUILD_MCP)
     target_link_options(texsolve_mcp_core INTERFACE -static -static-libgcc -static-libstdc++)
   endif()
 
-  add_executable(texsolve_mcp src/mcp/main.cpp)
+  add_executable(texsolve_mcp src/mcp/protocol/main.cpp)
   set_target_properties(texsolve_mcp PROPERTIES OUTPUT_NAME texsolve-mcp)
   target_link_libraries(texsolve_mcp PRIVATE texsolve_mcp_core)
   texsolve_enable_warnings(texsolve_mcp)
