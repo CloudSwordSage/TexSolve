@@ -9,7 +9,7 @@
 #include <vector>
 
 #include "texsolve/core/types.hpp"
-#include "texsolve/core/ast.hpp"
+#include "texsolve/model/ast.hpp"
 
 namespace texsolve::core {
 

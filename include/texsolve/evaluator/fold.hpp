@@ -17,10 +17,5 @@ namespace texsolve::evaluator {
         const Node & node,
         const ScalarContext & context
     );
-    Evaluation evaluate_fold(
-        const Node & root,
-        const EvaluationConfig & config,
-        std::string backend
-    );
 
 } // namespace texsolve::evaluator

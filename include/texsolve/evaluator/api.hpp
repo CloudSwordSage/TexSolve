@@ -1,6 +1,6 @@
 #pragma once
 
-#include "texsolve/core/ast.hpp"
+#include "texsolve/model/ast.hpp"
 
 #include <cstdint>
 #include <map>
@@ -28,6 +28,8 @@ namespace texsolve {
             int32_t imag_kind = 0;
             std::string real;
             std::string imag;
+            std::string termination_reason;
+            bool converged = true;
     };
 
     /** Request parameters for evaluating one validated scalar AST. */
@@ -52,25 +54,5 @@ namespace texsolve {
      * stable failure.
      */
     Evaluation evaluate(const EvaluateRequest & request);
-
-    /**
-     * Render a scalar AST into the common backend expression syntax.
-     *
-     * Args:
-     *     node: Scalar AST to render.
-     *     real_bindings: When non-null, unbound ordinary symbols use
-     * real-domain root identities; bound symbols retain the value's actual
-     * domain. Returns: Backend expression syntax.
-     */
-    std::string to_backend_syntax(
-        const Node & node,
-        const std::map<std::string, Node> * real_bindings = nullptr
-    );
-
-    /**
-     * Render a SymEngine expression as LaTeX using the documented imaginary
-     * unit.
-     */
-    std::string symengine_latex(const SymEngine::Basic & expression);
 
 } // namespace texsolve

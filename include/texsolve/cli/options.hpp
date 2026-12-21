@@ -28,7 +28,8 @@ namespace texsolve::cli {
     bool configure_repl(
         texsolve_context * context,
         texsolve_context_options & options,
-        std::string_view line
+        std::string_view line,
+        std::string & error
     );
 
     /**

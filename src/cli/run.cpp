@@ -11,7 +11,7 @@
 #include "texsolve/cli/execute.hpp"
 #include "texsolve/cli/options.hpp"
 #include "texsolve/cli/repl.hpp"
-#include "texsolve/i18n/translation.hpp"
+#include "texsolve/cli/render.hpp"
 
 namespace texsolve::cli {
 
@@ -24,9 +24,7 @@ namespace texsolve::cli {
                 }
                 std::ifstream stream(command.file, std::ios::binary);
                 if (!stream) {
-                    std::cerr << texsolve::i18n::translate(
-                        "cannot open input file\n"
-                    );
+                    std::cerr << translate_message("cannot open input file\n");
                     return 2;
                 }
                 input.assign(std::istreambuf_iterator<char>(stream), {});
@@ -50,13 +48,13 @@ namespace texsolve::cli {
         if (command.configure_context &&
             texsolve_context_configure(context, &command.options) !=
                 TEXSOLVE_STATUS_OK) {
-            std::cerr << texsolve::i18n::translate("invalid CLI setting\n");
+            std::cerr << translate_message("invalid CLI setting\n");
             return 2;
         }
         if (command.force_repl) {
             if (!command.file.empty() || !command.expressions.empty() ||
                 command.debug || command.operation != TEXSOLVE_OPERATION_AUTO) {
-                std::cerr << texsolve::i18n::translate(
+                std::cerr << translate_message(
                     "--repl cannot be combined with input, operation, or debug "
                     "options\n"
                 );

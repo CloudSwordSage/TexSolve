@@ -23,6 +23,7 @@ namespace texsolve::cli {
                     character
                 );
                 ++cursor_;
+                from_history_ = false;
             }
 
             bool left() {
@@ -60,6 +61,7 @@ namespace texsolve::cli {
                 const std::size_t end = cursor_;
                 left();
                 text_.erase(cursor_, end - cursor_);
+                from_history_ = false;
                 return true;
             }
 
@@ -73,6 +75,7 @@ namespace texsolve::cli {
                         ? 2
                         : 1;
                 text_.erase(cursor_, count);
+                from_history_ = false;
                 return true;
             }
 
@@ -135,6 +138,7 @@ namespace texsolve::cli {
             void load(const std::wstring & value) {
                 text_ = value;
                 cursor_ = text_.size();
+                from_history_ = true;
             }
 
             std::wstring text_;

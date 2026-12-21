@@ -90,8 +90,8 @@ namespace texsolve::parser {
         const std::size_t start = pos_;
         if (consume("+") || consume("-")) {
             const std::string op(1, input_[start]);
-            if (++depth_ > max_depth_) {
-                --depth_;
+            const DepthGuard depth(*this);
+            if (depth.exceeded()) {
                 return fail_node(
                     "nesting limit exceeded",
                     start,
@@ -99,7 +99,6 @@ namespace texsolve::parser {
                 );
             }
             auto child = parse_prefix();
-            --depth_;
             if (!child)
                 return fail_node("missing unary operand", pos_);
             return make(
@@ -122,8 +121,8 @@ namespace texsolve::parser {
             return base;
         if (!consume("^"))
             return base;
-        if (++depth_ > max_depth_) {
-            --depth_;
+        const DepthGuard depth(*this);
+        if (depth.exceeded()) {
             return fail_node(
                 "nesting limit exceeded",
                 pos_,
@@ -131,7 +130,6 @@ namespace texsolve::parser {
             );
         }
         auto exponent = parse_prefix_or_group();
-        --depth_;
         if (!exponent)
             return fail_node("missing exponent", pos_);
         if (exponent->kind == NodeKind::Symbol && exponent->text == "T" &&
@@ -248,21 +246,21 @@ namespace texsolve::parser {
         const std::size_t start = pos_;
         if (input_[pos_] != open)
             return fail_node("missing group opener", pos_);
-        if (++depth_ > max_depth_)
+        const DepthGuard depth(*this);
+        if (depth.exceeded()) {
             return fail_node(
                 "nesting limit exceeded",
                 pos_,
                 TEXSOLVE_DIAGNOSTIC_NESTING_LIMIT
             );
+        }
         ++pos_;
         auto value = parse_expression();
         skip_space();
         if (!value || pos_ >= input_.size() || input_[pos_] != close) {
-            --depth_;
             return fail_node("unterminated group", pos_);
         }
         ++pos_;
-        --depth_;
         value->begin = start;
         value->end = pos_;
         return value;
@@ -271,19 +269,19 @@ namespace texsolve::parser {
     std::optional<Node> Parser::parse_left_group() {
         const std::size_t start = pos_;
         consume("\\left(");
-        if (++depth_ > max_depth_)
+        const DepthGuard depth(*this);
+        if (depth.exceeded()) {
             return fail_node(
                 "nesting limit exceeded",
                 start,
                 TEXSOLVE_DIAGNOSTIC_NESTING_LIMIT
             );
+        }
         auto value = parse_expression();
         skip_space();
         if (!value || !consume("\\right)")) {
-            --depth_;
             return fail_node("unterminated left/right group", pos_);
         }
-        --depth_;
         value->begin = start;
         value->end = pos_;
         return value;
@@ -292,6 +290,14 @@ namespace texsolve::parser {
     std::optional<Node> Parser::parse_absolute() {
         const std::size_t start = pos_;
         consume("\\left|");
+        const DepthGuard depth(*this);
+        if (depth.exceeded()) {
+            return fail_node(
+                "nesting limit exceeded",
+                start,
+                TEXSOLVE_DIAGNOSTIC_NESTING_LIMIT
+            );
+        }
         auto value = parse_expression();
         if (!value || !consume("\\right|"))
             return fail_node("unterminated absolute value", pos_);

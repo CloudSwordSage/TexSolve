@@ -1,6 +1,7 @@
 #include "texsolve/cli/console.hpp"
 
 #include <algorithm>
+#include <cstdint>
 #include <cstdio>
 #include <iostream>
 #include <string>
@@ -51,6 +52,59 @@ namespace texsolve::cli {
             );
         }
 
+        int codepoint_width(uint32_t codepoint) {
+            if (codepoint == 0)
+                return 0;
+            if (codepoint < 0x20 || (codepoint >= 0x7F && codepoint < 0xA0))
+                return 0;
+            const bool wide = (codepoint >= 0x1100 && codepoint <= 0x115F) ||
+                              (codepoint >= 0x2E80 && codepoint <= 0xA4CF) ||
+                              (codepoint >= 0xAC00 && codepoint <= 0xD7A3) ||
+                              (codepoint >= 0xF900 && codepoint <= 0xFAFF) ||
+                              (codepoint >= 0xFE30 && codepoint <= 0xFE6F) ||
+                              (codepoint >= 0xFF00 && codepoint <= 0xFF60) ||
+                              (codepoint >= 0xFFE0 && codepoint <= 0xFFE6) ||
+                              (codepoint >= 0x20000 && codepoint <= 0x3FFFD);
+            return wide ? 2 : 1;
+        }
+
+        std::size_t display_width(std::wstring_view text) {
+            std::size_t width = 0;
+            for (std::size_t index = 0; index < text.size(); ++index) {
+                uint32_t codepoint = text[index];
+                if (codepoint >= 0xD800 && codepoint <= 0xDBFF &&
+                    index + 1 < text.size()) {
+                    const uint32_t low = text[index + 1];
+                    if (low >= 0xDC00 && low <= 0xDFFF) {
+                        codepoint = 0x10000 + ((codepoint - 0xD800) << 10) +
+                                    (low - 0xDC00);
+                        ++index;
+                    }
+                }
+                width += static_cast<std::size_t>(codepoint_width(codepoint));
+            }
+            return width;
+        }
+
+        void position_console_cursor(
+            HANDLE output,
+            COORD origin,
+            std::size_t cells
+        ) {
+            CONSOLE_SCREEN_BUFFER_INFO info{};
+            if (!GetConsoleScreenBufferInfo(output, &info) ||
+                info.dwSize.X <= 0)
+                return;
+            const std::size_t width = static_cast<std::size_t>(info.dwSize.X);
+            const std::size_t absolute =
+                static_cast<std::size_t>(origin.Y) * width +
+                static_cast<std::size_t>(origin.X) + cells;
+            COORD target{};
+            target.X = static_cast<SHORT>(absolute % width);
+            target.Y = static_cast<SHORT>(absolute / width);
+            SetConsoleCursorPosition(output, target);
+        }
+
         void redraw_console_line(
             HANDLE output,
             COORD origin,
@@ -72,25 +126,50 @@ namespace texsolve::cli {
             );
             SetConsoleCursorPosition(output, origin);
             write_console(output, rendered);
-            if (GetConsoleScreenBufferInfo(output, &info)) {
-                previous_cells = static_cast<std::size_t>(
-                                     info.dwCursorPosition.Y - origin.Y
-                                 ) * info.dwSize.X +
-                                 info.dwCursorPosition.X - origin.X;
-            }
-            SetConsoleCursorPosition(output, origin);
-            write_console(
-                output,
-                std::wstring_view(rendered).substr(0, 2 + editor.cursor())
-            );
+            previous_cells = display_width(rendered);
+            const std::wstring_view prefix =
+                std::wstring_view(rendered).substr(0, 2 + editor.cursor());
+            position_console_cursor(output, origin, display_width(prefix));
         }
 
         ConsoleLine read_fallback_line() {
             std::cout << "> ";
             std::string line;
-            return std::getline(std::cin, line)
-                       ? ConsoleLine{ConsoleLineStatus::line, {}, std::move(line)}
-                       : ConsoleLine{ConsoleLineStatus::end, {}, {}};
+            if (!std::getline(std::cin, line))
+                return {ConsoleLineStatus::end, {}, {}};
+            UINT code_page = GetConsoleCP();
+            if (code_page == 0)
+                code_page = CP_ACP;
+            const int wide_length = MultiByteToWideChar(
+                code_page,
+                0,
+                line.data(),
+                static_cast<int>(line.size()),
+                nullptr,
+                0
+            );
+            if (wide_length <= 0) {
+                return {
+                    ConsoleLineStatus::line,
+                    std::wstring(line.begin(), line.end()),
+                    std::move(line)
+                };
+            }
+            std::wstring wide(static_cast<std::size_t>(wide_length), L'\0');
+            MultiByteToWideChar(
+                code_page,
+                0,
+                line.data(),
+                static_cast<int>(line.size()),
+                wide.data(),
+                wide_length
+            );
+            std::string utf8_text = utf8(wide);
+            return {
+                ConsoleLineStatus::line,
+                std::move(wide),
+                std::move(utf8_text)
+            };
         }
 
         enum class ConsoleKeyResult { none, changed, submit, cancel };

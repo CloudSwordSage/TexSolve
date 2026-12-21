@@ -86,6 +86,14 @@ namespace texsolve::parser {
     std::optional<Node> Parser::parse_limit() {
         const std::size_t start = pos_;
         consume("\\lim");
+        const DepthGuard depth(*this);
+        if (depth.exceeded()) {
+            return fail_node(
+                "nesting limit exceeded",
+                start,
+                TEXSOLVE_DIAGNOSTIC_NESTING_LIMIT
+            );
+        }
         if (!consume("_{"))
             return fail_node("limit requires a subscript", pos_);
         const auto variable = parse_symbol_text();
@@ -120,6 +128,14 @@ namespace texsolve::parser {
         const std::size_t start = pos_;
         const std::string name = starts("\\sum") ? "sum" : "product";
         consume(name == "sum" ? "\\sum" : "\\prod");
+        const DepthGuard depth(*this);
+        if (depth.exceeded()) {
+            return fail_node(
+                "nesting limit exceeded",
+                start,
+                TEXSOLVE_DIAGNOSTIC_NESTING_LIMIT
+            );
+        }
         if (!consume("_{"))
             return fail_node("fold requires indexed lower bound", pos_);
         const auto variable = parse_symbol_text();

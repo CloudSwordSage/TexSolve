@@ -359,7 +359,7 @@ namespace texsolve::evaluator {
                     return finite_asymptotic(
                         SymEngine::pow(*left.limit, *right.limit)
                     );
-                } catch (...) {
+                } catch (const std::exception &) {
                     return {};
                 }
             }
@@ -381,7 +381,8 @@ namespace texsolve::evaluator {
                                 return exponential_asymptotic();
                             }
                         }
-                    } catch (...) {
+                    } catch (const std::exception &) {
+                        return {};
                     }
                 }
             }

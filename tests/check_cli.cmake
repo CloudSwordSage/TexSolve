@@ -1,6 +1,6 @@
 file(WRITE "${WORK_DIR}/cli-input.tex" "1+1")
 file(WRITE "${WORK_DIR}/repl-input.txt"
-  ":help\n:h backend\nx:=2\nx+1\n:definitions\n:precision 30\n\\sqrt{2}\n:max-iterations 2\n3!\n:backend symbolic ginac\n\\int_{0}^{1} e^{x^2}\\,dx\n:backend linear armadillo\n:backend integration boost\n:backend optimization nlopt\n:quit\n")
+  ":help\n:h backend\nx:=2\nx+1\n:definitions\n:precision 30\n\\sqrt{2}\n:precision 10001\n:max-iterations 2\n3!\n:backend symbolic ginac\n\\int_{0}^{1} e^{x^2}\\,dx\n:backend linear armadillo\n:backend integration boost\n:backend optimization nlopt\n:quit\n")
 file(WRITE "${WORK_DIR}/repl-short-help.txt" ":h\n:quit\n")
 
 function(run_cli expected_status expected_stdout expected_stderr)
@@ -23,8 +23,8 @@ run_cli(0 "linear: auto, eigen, armadillo" "^$" --help)
 run_cli(0 "integration: auto, gsl, boost" "^$" --help)
 run_cli(0 "optimization: auto, ceres, nlopt" "^$" --help)
 run_cli(0 "-m, --max-iterations COUNT" "^$" --help)
-run_cli(0 "texsolve 1\\.0\\.0" "^$" --version)
-run_cli(0 "texsolve 1\\.0\\.0" "^$" -v)
+run_cli(0 "texsolve 1\\.1\\.0" "^$" --version)
+run_cli(0 "texsolve 1\\.1\\.0" "^$" -v)
 run_cli(0 "1\\.41421356237309504880168872421" "^$" --precision 30 "\\sqrt{2}")
 run_cli(0 "1\\.414213562373095048801689" "^$" -p 25 "\\sqrt{2}")
 run_cli(0 "2" "^$" --precision 10000 "1+1")
@@ -48,7 +48,7 @@ run_cli(0 "roots" "^$" solve "x^2=4")
 run_cli(0 "domain: n" "^$" solve "\\sin{x}=0")
 run_cli(0 "domain: x" "^$" solve "\\prod_{i=1}^{x}i=6")
 run_cli(0 "backend: gsl" "^$" "\\int_{0}^{1} e^{x^2}\\,dx")
-run_cli(0 "precision_digits: 15" "^$" "\\int_{0}^{1} e^{x^2}\\,dx")
+run_cli(0 "precision_digits: 12" "^$" "\\int_{0}^{1} e^{x^2}\\,dx")
 run_cli(0 "matrix" "^$" linear [[\begin{pmatrix}1&2\\3&4\end{pmatrix}]])
 run_cli(3 "^$" ".+" "\\unknown{x}")
 run_cli(2 "^$" ".+" --unknown)
@@ -107,10 +107,14 @@ if(NOT repl_status EQUAL 0 OR NOT repl_stdout MATCHES "REPL commands:" OR
    NOT repl_stdout MATCHES "Backend choices:" OR
    NOT repl_stdout MATCHES "optimization: auto, ceres, nlopt" OR
    NOT repl_stdout MATCHES "1\\.41421356237309504880168872421" OR
-   NOT repl_stdout MATCHES "backend: ginac" OR
    NOT repl_stdout MATCHES "3" OR NOT repl_stdout MATCHES "1 variables" OR
-   NOT repl_stderr MATCHES "factorial iteration limit exceeded")
+   NOT repl_stderr MATCHES "factorial iteration limit exceeded" OR
+   NOT repl_stderr MATCHES "GiNaC backend does not support" OR
+   NOT repl_stderr MATCHES "context configuration rejected")
   message(FATAL_ERROR "REPL check failed: status=${repl_status}, stdout=${repl_stdout}, stderr=${repl_stderr}")
+endif()
+if(repl_stdout MATCHES "(^|\n)> ")
+  message(FATAL_ERROR "Piped REPL must not print prompts: ${repl_stdout}")
 endif()
 
 execute_process(

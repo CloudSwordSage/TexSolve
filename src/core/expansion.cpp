@@ -8,7 +8,7 @@
 #include <utility>
 #include <vector>
 
-#include "texsolve/core/result.hpp"
+#include "texsolve/parser/api.hpp"
 
 namespace texsolve::core {
 
@@ -18,8 +18,8 @@ namespace texsolve::core {
             if (root.kind == NodeKind::Matrix)
                 return true;
             if (root.kind == NodeKind::Binary) {
-                return root.children[0].kind == NodeKind::Matrix ||
-                       root.children[1].kind == NodeKind::Matrix;
+                return is_linear_algebra_syntax(root.children[0]) ||
+                       is_linear_algebra_syntax(root.children[1]);
             }
             if (root.kind != NodeKind::Call)
                 return false;
@@ -69,11 +69,15 @@ namespace texsolve::core {
         using texsolve::NodeKind;
         if (requested != TEXSOLVE_OPERATION_AUTO)
             return requested;
+        if (root.kind == NodeKind::Limit)
+            return TEXSOLVE_OPERATION_LIMIT;
         if (root.kind == NodeKind::Derivative) {
             return TEXSOLVE_OPERATION_DIFFERENTIATE;
         }
         if (root.kind == NodeKind::Integral)
             return TEXSOLVE_OPERATION_INTEGRATE;
+        if (root.kind == NodeKind::Limit)
+            return TEXSOLVE_OPERATION_LIMIT;
         if (root.kind == NodeKind::Fold) {
             return root.text.starts_with("sum") ? TEXSOLVE_OPERATION_SUM
                                                 : TEXSOLVE_OPERATION_PRODUCT;
@@ -231,7 +235,7 @@ namespace texsolve::core {
                     TEXSOLVE_DIAGNOSTIC_NESTING_LIMIT
                 );
             }
-            auto body = texsolve::parse_for_debug(
+            auto body = texsolve::parse(
                 found->second.body,
                 context.max_depth -
                     static_cast<uint32_t>(context.active.size()),
@@ -239,6 +243,8 @@ namespace texsolve::core {
             );
             if (!body.ok) {
                 context.error = std::move(body);
+                context.error.error_begin = node.begin;
+                context.error.error_end = node.end;
                 return false;
             }
             std::map<std::string, texsolve::Node> arguments;

@@ -4,7 +4,7 @@ TexSolve 是一个面向 Windows x64 的 LaTeX 数学表达式计算引擎，提
 
 ## 项目状态
 
-- 当前版本：`1.0.0`
+- 当前版本：`1.1.0`
 - 当前 ABI：`1`
 - 当前支持环境：Windows x64 + MSYS2 UCRT64 + GCC C++20 + Ninja
 - 当前交付形态：`texsolve.dll` / `libtexsolve_static.a` / `texsolve.exe` / `texsolve-mcp.exe`
@@ -181,14 +181,14 @@ texsolve --repl
 安装后可通过 CMake package 使用：
 
 ```cmake
-find_package(TexSolve 1.0 CONFIG REQUIRED)
+find_package(TexSolve 1.1 CONFIG REQUIRED)
 target_link_libraries(your_target PRIVATE TexSolve::shared)
 ```
 
 如需静态链接：
 
 ```cmake
-find_package(TexSolve 1.0 CONFIG REQUIRED)
+find_package(TexSolve 1.1 CONFIG REQUIRED)
 target_link_libraries(your_target PRIVATE TexSolve::static)
 ```
 

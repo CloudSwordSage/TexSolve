@@ -29,9 +29,9 @@ uint32_t TEXSOLVE_CALL texsolve_abi_version(void) {
 texsolve_status TEXSOLVE_CALL texsolve_context_create(texsolve_context ** out) {
     if (out == nullptr)
         return TEXSOLVE_STATUS_INVALID_ARGUMENT;
-    texsolve::i18n::initialize();
     *out = nullptr;
     try {
+        texsolve::i18n::initialize();
         *out = new texsolve_context();
         return TEXSOLVE_STATUS_OK;
     } catch (const std::bad_alloc &) {
@@ -119,8 +119,21 @@ texsolve_status TEXSOLVE_CALL texsolve_execute(
         return TEXSOLVE_STATUS_ABI_MISMATCH;
     }
     try {
-        return execute_request(*ctx, *request, out);
+        const auto status = execute_request(*ctx, *request, out);
+        if (*out != nullptr)
+            texsolve::core::clamp_diagnostic_spans(**out, request->latex.size);
+        return status;
     } catch (...) {
+        if (*out != nullptr) {
+            texsolve_result_destroy(*out);
+            *out = nullptr;
+        }
+        texsolve::core::fail_result(
+            out,
+            TEXSOLVE_STATUS_INTERNAL_ERROR,
+            TEXSOLVE_DIAGNOSTIC_INTERNAL_EXCEPTION,
+            "internal exception"
+        );
         return TEXSOLVE_STATUS_INTERNAL_ERROR;
     }
 }
@@ -216,6 +229,70 @@ texsolve_result_metadata(const texsolve_result * result) {
     while (result != nullptr && !result->metadata)
         result = result->parent;
     return result == nullptr ? nullptr : result->metadata.get();
+}
+
+void TEXSOLVE_CALL texsolve_initialize_process_locale(void) {
+    texsolve::i18n::initialize_process_locale();
+}
+
+texsolve_status TEXSOLVE_CALL texsolve_translate_message(
+    texsolve_string_view message_id,
+    char * buffer,
+    size_t buffer_capacity,
+    size_t * required_size
+) {
+    if (required_size == nullptr || !texsolve::core::valid_view(message_id) ||
+        (buffer == nullptr && buffer_capacity != 0)) {
+        return TEXSOLVE_STATUS_INVALID_ARGUMENT;
+    }
+    try {
+        const std::string_view id(
+            message_id.data == nullptr ? "" : message_id.data,
+            message_id.size
+        );
+        const std::string translated = texsolve::i18n::translate(id);
+        *required_size = translated.size();
+        if (buffer_capacity < translated.size() + 1)
+            return TEXSOLVE_STATUS_RESOURCE_LIMIT;
+        if (buffer != nullptr) {
+            std::memcpy(buffer, translated.data(), translated.size());
+            buffer[translated.size()] = '\0';
+        }
+        return TEXSOLVE_STATUS_OK;
+    } catch (...) {
+        return TEXSOLVE_STATUS_INTERNAL_ERROR;
+    }
+}
+
+texsolve_status TEXSOLVE_CALL texsolve_debug_ast(
+    texsolve_context * ctx,
+    const texsolve_request * request,
+    texsolve_result ** out
+) {
+    if (out == nullptr)
+        return TEXSOLVE_STATUS_INVALID_ARGUMENT;
+    *out = nullptr;
+    if (ctx == nullptr || request == nullptr)
+        return TEXSOLVE_STATUS_INVALID_ARGUMENT;
+    if (request->struct_size < TEXSOLVE_REQUEST_V1_SIZE ||
+        request->abi_version != TEXSOLVE_ABI_VERSION) {
+        return TEXSOLVE_STATUS_ABI_MISMATCH;
+    }
+    try {
+        return texsolve::core::debug_ast(*ctx, *request, out);
+    } catch (...) {
+        if (*out != nullptr) {
+            texsolve_result_destroy(*out);
+            *out = nullptr;
+        }
+        texsolve::core::fail_result(
+            out,
+            TEXSOLVE_STATUS_INTERNAL_ERROR,
+            TEXSOLVE_DIAGNOSTIC_INTERNAL_EXCEPTION,
+            "internal exception"
+        );
+        return TEXSOLVE_STATUS_INTERNAL_ERROR;
+    }
 }
 
 } // extern "C"

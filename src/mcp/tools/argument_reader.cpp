@@ -94,18 +94,15 @@ namespace texsolve::mcp::tools {
     bool ArgumentReader::read_binding_value(
         const Json & value,
         std::string_view key,
-        bool required,
         std::string & out
     ) {
         if (!value.is_string()) {
-            if (required)
-                error_ = "binding '" + std::string(key) + "' must be a string";
-            return !required;
+            error_ = "binding '" + std::string(key) + "' must be a string";
+            return false;
         }
         if (value.as_string().empty()) {
-            if (required)
-                error_ = "binding '" + std::string(key) + "' must not be empty";
-            return !required;
+            error_ = "binding '" + std::string(key) + "' must not be empty";
+            return false;
         }
         if (value.as_string().size() > kMaxBindingValueBytes) {
             error_ = "binding '" + std::string(key) + "' exceeds " +
@@ -122,7 +119,7 @@ namespace texsolve::mcp::tools {
         BindingStorage & binding
     ) {
         if (value.is_string())
-            return read_binding_value(value, name, true, binding.value);
+            return read_binding_value(value, name, binding.value);
         if (value.is_object())
             return read_binding_object(value, name, binding);
         error_ = "binding '" + name + "' must be a string or an object";
@@ -134,28 +131,42 @@ namespace texsolve::mcp::tools {
         const std::string & name,
         BindingStorage & binding
     ) {
+        for (const auto & member : value.members()) {
+            if (member.first != "value" && member.first != "lower" &&
+                member.first != "upper") {
+                error_ = "unknown binding field '" + member.first +
+                         "' for binding '" + name + "'";
+                return false;
+            }
+        }
         const Json * item_value = value.find("value");
         if (item_value == nullptr) {
             error_ = "binding '" + name + "' must provide a value";
             return false;
         }
-        if (!read_binding_value(*item_value, name, true, binding.value))
+        if (!read_binding_value(*item_value, name, binding.value))
             return false;
         if (const Json * lower = value.find("lower"); lower != nullptr) {
-            if (!read_binding_value(*lower, name, false, binding.lower))
+            if (!read_binding_value(*lower, name + ".lower", binding.lower))
                 return false;
         }
         if (const Json * upper = value.find("upper"); upper != nullptr) {
-            if (!read_binding_value(*upper, name, false, binding.upper))
+            if (!read_binding_value(*upper, name + ".upper", binding.upper))
                 return false;
         }
         return true;
     }
 
-    bool ArgumentReader::read_bindings(std::vector<BindingStorage> & out) {
+    bool ArgumentReader::read_bindings(
+        std::vector<BindingStorage> & out,
+        bool required
+    ) {
         const Json * value = arguments_.find("bindings");
-        if (value == nullptr)
-            return true;
+        if (value == nullptr) {
+            if (required)
+                error_ = "missing required argument: bindings";
+            return !required;
+        }
         if (!value->is_object()) {
             error_ = "argument 'bindings' must be an object";
             return false;
@@ -214,8 +225,6 @@ namespace texsolve::mcp::tools {
         if (properties == nullptr || !properties->is_object())
             return true;
         for (const auto & member : arguments.members()) {
-            if (member.first == "_meta")
-                continue;
             if (properties->find(member.first) == nullptr) {
                 error = "unknown argument: " + member.first;
                 return false;

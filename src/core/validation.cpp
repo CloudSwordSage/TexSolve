@@ -4,7 +4,7 @@
 #include <limits>
 
 #include "texsolve/core/result.hpp"
-#include "texsolve/core/limits.hpp"
+#include "texsolve/model/limits.hpp"
 
 namespace texsolve::core {
 

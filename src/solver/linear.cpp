@@ -79,7 +79,7 @@ namespace texsolve::solver {
                 );
             }
             auto root = basic_scalar({}, *matrix.det(), precision);
-            root.backend = "eigen";
+            root.backend = "symengine";
             return linear_success(std::move(root), precision);
         }
 
@@ -200,6 +200,13 @@ namespace texsolve::solver {
                 );
             }
             Eigen::EigenSolver<Eigen::MatrixXd> eigen(matrix, false);
+            if (eigen.info() != Eigen::Success) {
+                return failure(
+                    TEXSOLVE_STATUS_NOT_CONVERGED,
+                    TEXSOLVE_DIAGNOSTIC_NUMERICAL_FAILURE,
+                    "Eigen eigenvalue decomposition failed"
+                );
+            }
             SolverNode root;
             root.kind = TEXSOLVE_RESULT_LIST;
             root.backend = "eigen";
@@ -226,6 +233,13 @@ namespace texsolve::solver {
                 );
             }
             Eigen::EigenSolver<Eigen::MatrixXd> eigen(matrix, true);
+            if (eigen.info() != Eigen::Success) {
+                return failure(
+                    TEXSOLVE_STATUS_NOT_CONVERGED,
+                    TEXSOLVE_DIAGNOSTIC_NUMERICAL_FAILURE,
+                    "Eigen eigenvector decomposition failed"
+                );
+            }
             const auto vectors = eigen.eigenvectors();
             SolverNode root;
             root.kind = TEXSOLVE_RESULT_MATRIX;

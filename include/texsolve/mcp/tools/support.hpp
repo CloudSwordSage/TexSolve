@@ -3,12 +3,20 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <string_view>
 
 #include "common/texsolve.h"
 
 namespace texsolve::mcp::tools {
+
+    struct ResultDeleter {
+            void operator()(texsolve_result * result) const noexcept {
+                texsolve_result_destroy(result);
+            }
+    };
+    using ResultHandle = std::unique_ptr<texsolve_result, ResultDeleter>;
 
     inline constexpr std::size_t kMaxExpressionBytes = 65536;
     inline constexpr std::size_t kMaxBindingValueBytes = 8192;

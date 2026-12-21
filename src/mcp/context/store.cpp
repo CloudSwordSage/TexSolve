@@ -1,6 +1,7 @@
 #include "texsolve/mcp/context/store.hpp"
 
 #include <cctype>
+#include <memory>
 #include <utility>
 
 namespace texsolve::mcp {
@@ -65,10 +66,13 @@ namespace texsolve::mcp {
             context == nullptr) {
             return {{}, "failed to allocate a TexSolve context"};
         }
+        std::unique_ptr<texsolve_context, decltype(&texsolve_context_destroy)>
+            guard(context, &texsolve_context_destroy);
         Entry entry;
         entry.id = std::move(id);
         entry.context = context;
         entries_.push_back(std::move(entry));
+        guard.release();
         return {entries_.back().id, {}};
     }
 

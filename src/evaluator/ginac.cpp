@@ -69,7 +69,10 @@ namespace texsolve::evaluator {
                     sine_square[GiNaC::pow(GiNaC::sin(argument), 2)] =
                         GiNaC::numeric(1) - GiNaC::pow(GiNaC::cos(argument), 2);
                     expression = expression.subs(sine_square).expand();
-                } catch (...) {
+                } catch (const std::exception &) {
+                    // The heuristic identity rewrite is optional; keep the
+                    // normalized expression when the substitution fails.
+                    expression = expression.normal();
                 }
             } else {
                 expression = expression.normal();
@@ -131,10 +134,23 @@ namespace texsolve::evaluator {
                 "ginac"
             );
         }
-        if (contains_fold(root) || root.kind == NodeKind::Integral) {
-            auto result = evaluate_symengine(root, config);
-            result.backend = "ginac";
-            return result;
+        if (contains_fold(root) || contains_factorial(root) ||
+            root.kind == NodeKind::Integral) {
+            return failure(
+                TEXSOLVE_STATUS_BACKEND_UNSUPPORTED,
+                TEXSOLVE_DIAGNOSTIC_BACKEND_CAPABILITY,
+                "GiNaC backend does not support folds, factorials, or "
+                "integrals",
+                "ginac"
+            );
+        }
+        if (root.kind == NodeKind::Derivative && root.children.size() != 1) {
+            return failure(
+                TEXSOLVE_STATUS_SEMANTIC_ERROR,
+                TEXSOLVE_DIAGNOSTIC_INCOMPLETE_PROBLEM,
+                "derivative requires an expression",
+                "ginac"
+            );
         }
         const ScalarTarget target = resolve_scalar_target(root);
         GiNaC::parser parser;

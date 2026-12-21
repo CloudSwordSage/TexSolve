@@ -77,7 +77,7 @@ BOOST_AUTO_TEST_CASE(linear_algebra_returns_structured_results) {
             R"(\det\begin{pmatrix}1&2\\3&4\end{pmatrix})",
             TEXSOLVE_OPERATION_LINEAR_ALGEBRA);
     BOOST_TEST(text(texsolve_result_exact_latex(determinant)) == "-2");
-    BOOST_TEST(text(texsolve_result_backend(determinant)) == "eigen");
+    BOOST_TEST(text(texsolve_result_backend(determinant)) == "symengine");
     texsolve_result_destroy(determinant);
     auto * inverse =
         run(context,
@@ -87,7 +87,7 @@ BOOST_AUTO_TEST_CASE(linear_algebra_returns_structured_results) {
     BOOST_TEST(texsolve_result_child_count(inverse) == 2u);
     const auto * inverse_element =
         texsolve_result_child(texsolve_result_child(inverse, 0), 0);
-    BOOST_TEST(text(texsolve_result_backend(inverse_element)) == "eigen");
+    BOOST_TEST(text(texsolve_result_backend(inverse_element)) == "symengine");
     BOOST_TEST(
         texsolve_result_metadata(inverse_element) ==
         texsolve_result_metadata(inverse)
@@ -314,7 +314,7 @@ BOOST_AUTO_TEST_CASE(local_transcendental_root_is_supported) {
     BOOST_REQUIRE_EQUAL(texsolve_context_create(&context), TEXSOLVE_STATUS_OK);
     const auto start = binding("x", "3");
     auto * local =
-        run(context, R"(\sin{x}=0)", TEXSOLVE_OPERATION_SOLVE, &start, 1);
+        run(context, R"(\cos{x}=x)", TEXSOLVE_OPERATION_SOLVE, &start, 1);
     BOOST_REQUIRE_EQUAL(texsolve_result_child_count(local), 1u);
     const auto * search_kind =
         texsolve_result_child(texsolve_result_child(local, 0), 2);
@@ -848,5 +848,106 @@ BOOST_AUTO_TEST_CASE(nlopt_and_sundials_paths_report_structured_metadata) {
         boost::test_tools::tolerance(1e-4)
     );
     texsolve_result_destroy(trajectory);
+    texsolve_context_destroy(context);
+}
+
+BOOST_AUTO_TEST_CASE(audit_solver_regressions_are_fixed) {
+    texsolve_context * context = nullptr;
+    BOOST_REQUIRE_EQUAL(texsolve_context_create(&context), TEXSOLVE_STATUS_OK);
+
+    const auto initial = binding("x", "1");
+    auto * with_binding =
+        run(context, "x^2-2=0", TEXSOLVE_OPERATION_SOLVE, &initial, 1);
+    BOOST_REQUIRE_EQUAL(texsolve_result_child_count(with_binding), 2u);
+    for (std::size_t index = 0; index < 2; ++index) {
+        const auto * root = texsolve_result_child(with_binding, index);
+        const auto * search_kind = texsolve_result_child(root, 2);
+        BOOST_TEST(
+            text(texsolve_result_exact_latex(search_kind)) == "analytic"
+        );
+    }
+    texsolve_result_destroy(with_binding);
+
+    const auto trig_initial = binding("x", "3");
+    auto * trig_with_binding =
+        run(context,
+            R"(\sin{x}=0)",
+            TEXSOLVE_OPERATION_SOLVE,
+            &trig_initial,
+            1);
+    BOOST_REQUIRE_EQUAL(texsolve_result_child_count(trig_with_binding), 1u);
+    const auto * trig_search_kind =
+        texsolve_result_child(texsolve_result_child(trig_with_binding, 0), 2);
+    BOOST_TEST(
+        text(texsolve_result_exact_latex(trig_search_kind)) == "analytic"
+    );
+    texsolve_result_destroy(trig_with_binding);
+
+    auto * linear =
+        run(context,
+            R"(\begin{cases}2x+3y=1\\x-y=0\end{cases})",
+            TEXSOLVE_OPERATION_SOLVE);
+    BOOST_TEST(texsolve_result_kind(linear) == TEXSOLVE_RESULT_MAPPING);
+    BOOST_REQUIRE_EQUAL(texsolve_result_child_count(linear), 2u);
+    for (std::size_t index = 0; index < 2; ++index) {
+        BOOST_TEST(
+            text(texsolve_result_exact_latex(
+                texsolve_result_child(linear, index)
+            )) == R"(\frac{1}{5})"
+        );
+    }
+    texsolve_result_destroy(linear);
+
+    const auto parameter = binding("a", "1");
+    auto * parameterized =
+        run(context,
+            R"(\begin{cases}x+a y=2\\x-y=0\end{cases})",
+            TEXSOLVE_OPERATION_SOLVE,
+            &parameter,
+            1);
+    BOOST_TEST(texsolve_result_kind(parameterized) == TEXSOLVE_RESULT_MAPPING);
+    BOOST_REQUIRE_EQUAL(texsolve_result_child_count(parameterized), 2u);
+    for (std::size_t index = 0; index < 2; ++index) {
+        BOOST_TEST(
+            text(texsolve_result_exact_latex(
+                texsolve_result_child(parameterized, index)
+            )) == "1"
+        );
+    }
+    texsolve_result_destroy(parameterized);
+
+    const std::string nonlinear_input =
+        R"(\begin{cases}xy=6\\x+y=5\end{cases})";
+    texsolve_request nonlinear_request{};
+    nonlinear_request.struct_size = sizeof(nonlinear_request);
+    nonlinear_request.abi_version = TEXSOLVE_ABI_VERSION;
+    nonlinear_request.operation = TEXSOLVE_OPERATION_SOLVE;
+    nonlinear_request.latex = {nonlinear_input.data(), nonlinear_input.size()};
+    texsolve_result * nonlinear_result = nullptr;
+    BOOST_TEST(
+        texsolve_execute(context, &nonlinear_request, &nonlinear_result) ==
+        TEXSOLVE_STATUS_NO_ANALYTIC_SOLUTION
+    );
+    texsolve_result_destroy(nonlinear_result);
+
+    const std::string armadillo_eigen_input =
+        R"(\operatorname{eigenvalues}\begin{pmatrix}2&0\\0&3\end{pmatrix})";
+    texsolve_request armadillo_request{};
+    armadillo_request.struct_size = sizeof(armadillo_request);
+    armadillo_request.abi_version = TEXSOLVE_ABI_VERSION;
+    armadillo_request.operation = TEXSOLVE_OPERATION_LINEAR_ALGEBRA;
+    armadillo_request.linear_algebra_backend =
+        TEXSOLVE_LINEAR_ALGEBRA_ARMADILLO;
+    armadillo_request.latex = {
+        armadillo_eigen_input.data(),
+        armadillo_eigen_input.size()
+    };
+    texsolve_result * armadillo_result = nullptr;
+    BOOST_TEST(
+        texsolve_execute(context, &armadillo_request, &armadillo_result) ==
+        TEXSOLVE_STATUS_BACKEND_UNSUPPORTED
+    );
+    texsolve_result_destroy(armadillo_result);
+
     texsolve_context_destroy(context);
 }

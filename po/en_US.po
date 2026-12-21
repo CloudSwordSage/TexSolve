@@ -1,6 +1,6 @@
 msgid ""
 msgstr ""
-"Project-Id-Version: TexSolve 1.0.0\n"
+"Project-Id-Version: TexSolve 1.1.0\n"
 "PO-Revision-Date: 2026-08-13 00:00+0800\n"
 "Last-Translator: TexSolve contributors\n"
 "Language: en_US\n"
@@ -43,23 +43,32 @@ msgstr "sample"
 msgid "value"
 msgstr "value"
 
-msgid "  backend: "
-msgstr "  backend: "
+msgid "  backend: {0}\n"
+msgstr "  backend: {0}\n"
 
-msgid "variables, "
-msgstr "variables, "
-
-msgid "functions\n"
-msgstr "functions\n"
+msgid "{0} variables, {1} functions\n"
+msgstr "{0} variables, {1} functions\n"
 
 msgid "invalid REPL setting\n"
 msgstr "invalid REPL setting\n"
 
-msgid "missing path after "
-msgstr "missing path after "
+msgid "missing path after {0}\n"
+msgstr "missing path after {0}\n"
 
-msgid "unknown option: "
-msgstr "unknown option: "
+msgid "unknown option: {0}\n"
+msgstr "unknown option: {0}\n"
+
+msgid "context configuration rejected (status {0})\n"
+msgstr "context configuration rejected (status {0})\n"
+
+msgid "failed to clear context definitions\n"
+msgstr "failed to clear context definitions\n"
+
+msgid "failed to list definitions\n"
+msgstr "failed to list definitions\n"
+
+msgid "snapshot is missing definition collections\n"
+msgstr "snapshot is missing definition collections\n"
 
 msgid "--repl cannot be combined with input, operation, or debug options\n"
 msgstr "--repl cannot be combined with input, operation, or debug options\n"

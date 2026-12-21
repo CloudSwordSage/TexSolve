@@ -122,32 +122,36 @@ namespace texsolve::mcp::tools {
     }
 
     namespace {
+        std::string indent_of(std::size_t indent) {
+            return std::string(indent * kIndentSpaces, ' ');
+        }
+
         void append_limited(
             std::string & out,
             std::string_view text,
             bool & truncated
         ) {
-            if (truncated)
-                return;
-            if (out.size() + text.size() > kMaxTextBytes) {
-                out.append("\n[result truncated]\n");
-                truncated = true;
-                return;
-            }
-            out.append(text);
-        }
-
-        std::string indent_of(std::size_t indent) {
-            return std::string(indent * kIndentSpaces, ' ');
+            append_bounded_text(out, text, truncated);
         }
     } // namespace
 
-    void render_result(
-        const texsolve_result * result,
-        std::size_t indent,
+    bool append_bounded_text(
         std::string & out,
+        std::string_view text,
         bool & truncated
-    );
+    ) {
+        if (truncated)
+            return false;
+        if (text.size() > kMaxTextBytes - out.size()) {
+            static constexpr std::string_view notice = "\n[result truncated]\n";
+            if (notice.size() <= kMaxTextBytes - out.size())
+                out.append(notice);
+            truncated = true;
+            return false;
+        }
+        out.append(text);
+        return true;
+    }
 
     namespace {
         void append_result_header(
@@ -296,20 +300,41 @@ namespace texsolve::mcp::tools {
 
     std::string diagnostics_text(const texsolve_result * result) {
         std::string text;
+        bool truncated = false;
         for_each_diagnostic(
             result,
-            [&text](const texsolve_diagnostic & diagnostic) {
-                text += "[";
-                text += std::to_string(diagnostic.begin_byte);
-                text += ',';
-                text += std::to_string(diagnostic.end_byte);
-                text += ") ";
-                text += string_of(diagnostic.message);
-                text += " (";
-                text += severity_name(diagnostic.severity);
-                text += ", ";
-                text += diagnostic_code_name(diagnostic.code);
-                text += ")\n";
+            [&text, &truncated](const texsolve_diagnostic & diagnostic) {
+                append_bounded_text(text, "[", truncated);
+                append_bounded_text(
+                    text,
+                    std::to_string(diagnostic.begin_byte),
+                    truncated
+                );
+                append_bounded_text(text, ",", truncated);
+                append_bounded_text(
+                    text,
+                    std::to_string(diagnostic.end_byte),
+                    truncated
+                );
+                append_bounded_text(text, ") ", truncated);
+                append_bounded_text(
+                    text,
+                    string_of(diagnostic.message),
+                    truncated
+                );
+                append_bounded_text(text, " (", truncated);
+                append_bounded_text(
+                    text,
+                    severity_name(diagnostic.severity),
+                    truncated
+                );
+                append_bounded_text(text, ", ", truncated);
+                append_bounded_text(
+                    text,
+                    diagnostic_code_name(diagnostic.code),
+                    truncated
+                );
+                append_bounded_text(text, ")\n", truncated);
             }
         );
         return text;
@@ -318,14 +343,21 @@ namespace texsolve::mcp::tools {
     ToolResult tool_error(std::string message, const texsolve_result * result) {
         ToolResult outcome;
         outcome.ok = false;
-        outcome.text = "TexSolve error: " + std::move(message);
+        std::string text;
+        bool truncated = false;
+        append_bounded_text(
+            text,
+            "TexSolve error: " + std::move(message),
+            truncated
+        );
         if (result != nullptr) {
             const std::string details = diagnostics_text(result);
             if (!details.empty()) {
-                outcome.text += "\n";
-                outcome.text += details;
+                append_bounded_text(text, "\n", truncated);
+                append_bounded_text(text, details, truncated);
             }
         }
+        outcome.text = std::move(text);
         return outcome;
     }
 

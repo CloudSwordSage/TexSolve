@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 
-project(TexSolve VERSION 1.0.0 LANGUAGES C CXX)
+project(TexSolve VERSION 1.1.0 LANGUAGES C CXX)
 
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
@@ -43,7 +43,7 @@ foreach(_locale IN ITEMS en_US zh_CN)
 endforeach()
 add_custom_target(texsolve_translations ALL DEPENDS ${TEXSOLVE_TRANSLATIONS})
 
-add_library(texsolve_objects OBJECT
+set(TEXSOLVE_LIBRARY_SOURCES
   src/core/abi.cpp
   src/core/result.cpp
   src/core/expansion.cpp
@@ -63,6 +63,7 @@ add_library(texsolve_objects OBJECT
   src/evaluator/ginac.cpp
   src/evaluator/syntax.cpp
   src/evaluator/entry.cpp
+  src/symbolic/syntax.cpp
   src/solver/common.cpp
   src/solver/matrix.cpp
   src/solver/linear.cpp
@@ -77,16 +78,25 @@ add_library(texsolve_objects OBJECT
   src/solver/optimization_dispatch.cpp
   src/solver/entry.cpp
   src/i18n/translation.cpp)
-add_dependencies(texsolve_objects texsolve_translations)
-set_target_properties(texsolve_objects PROPERTIES POSITION_INDEPENDENT_CODE ON)
-target_include_directories(texsolve_objects PRIVATE "${PROJECT_SOURCE_DIR}/include")
-target_link_libraries(texsolve_objects PRIVATE TexSolveThirdParty::all Intl::Intl)
-texsolve_enable_warnings(texsolve_objects)
-target_compile_definitions(texsolve_objects PRIVATE TEXSOLVE_BUILDING_DLL)
 
-# Parser objects are shared by the libraries and the CLI. They do not call the
-# exported C ABI, so they intentionally see the public header's default
-# dllimport declarations; revisit this if parser code starts calling it.
+add_library(texsolve_dll_objects OBJECT ${TEXSOLVE_LIBRARY_SOURCES})
+add_dependencies(texsolve_dll_objects texsolve_translations)
+set_target_properties(texsolve_dll_objects PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_include_directories(texsolve_dll_objects PRIVATE "${PROJECT_SOURCE_DIR}/include")
+target_link_libraries(texsolve_dll_objects PRIVATE TexSolveThirdParty::all Intl::Intl)
+texsolve_enable_warnings(texsolve_dll_objects)
+target_compile_definitions(texsolve_dll_objects PRIVATE TEXSOLVE_BUILDING_DLL)
+
+# Static objects must not carry DLL export decoration; otherwise every C ABI
+# symbol leaks into static executables such as texsolve-mcp.exe.
+add_library(texsolve_static_objects OBJECT ${TEXSOLVE_LIBRARY_SOURCES})
+add_dependencies(texsolve_static_objects texsolve_translations)
+set_target_properties(texsolve_static_objects PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_include_directories(texsolve_static_objects PRIVATE "${PROJECT_SOURCE_DIR}/include")
+target_link_libraries(texsolve_static_objects PRIVATE TexSolveThirdParty::all Intl::Intl)
+texsolve_enable_warnings(texsolve_static_objects)
+target_compile_definitions(texsolve_static_objects PRIVATE TEXSOLVE_STATIC)
+
 add_library(texsolve_parser_objects OBJECT
   src/parser/ast.cpp
   src/parser/entry.cpp
@@ -101,10 +111,10 @@ target_link_libraries(texsolve_parser_objects PRIVATE TexSolveThirdParty::all)
 texsolve_enable_warnings(texsolve_parser_objects)
 
 add_library(texsolve_shared SHARED
-  $<TARGET_OBJECTS:texsolve_objects>
+  $<TARGET_OBJECTS:texsolve_dll_objects>
   $<TARGET_OBJECTS:texsolve_parser_objects>)
 add_library(texsolve_static STATIC
-  $<TARGET_OBJECTS:texsolve_objects>
+  $<TARGET_OBJECTS:texsolve_static_objects>
   $<TARGET_OBJECTS:texsolve_parser_objects>)
 add_library(TexSolve::shared ALIAS texsolve_shared)
 add_library(TexSolve::static ALIAS texsolve_static)
@@ -138,13 +148,11 @@ if(TEXSOLVE_BUILD_CLI)
     src/cli/console.cpp
     src/cli/repl.cpp
     src/cli/execute.cpp
-    src/cli/run.cpp
-    $<TARGET_OBJECTS:texsolve_parser_objects>
-    src/i18n/translation.cpp)
-  add_dependencies(texsolve_cli texsolve_translations)
+    src/cli/run.cpp)
   set_target_properties(texsolve_cli PROPERTIES OUTPUT_NAME texsolve)
-  target_link_libraries(texsolve_cli PRIVATE TexSolve::shared TexSolveThirdParty::all Intl::Intl)
-  target_include_directories(texsolve_cli PRIVATE "${PROJECT_SOURCE_DIR}/include")
+  # The CLI consumes only the public C ABI exported by texsolve.dll, so the
+  # parser and translation implementations are not compiled a second time.
+  target_link_libraries(texsolve_cli PRIVATE TexSolve::shared)
   texsolve_enable_warnings(texsolve_cli)
 endif()
 

@@ -5,7 +5,7 @@
 #include <stdint.h>
 
 #define TEXSOLVE_VERSION_MAJOR 1
-#define TEXSOLVE_VERSION_MINOR 0
+#define TEXSOLVE_VERSION_MINOR 1
 #define TEXSOLVE_VERSION_PATCH 0
 #define TEXSOLVE_ABI_VERSION 1u
 
@@ -322,6 +322,43 @@ TEXSOLVE_API texsolve_status TEXSOLVE_CALL texsolve_result_diagnostic(
 /** Return borrowed metadata. Returns: Metadata node or NULL. */
 TEXSOLVE_API const texsolve_result * TEXSOLVE_CALL
 texsolve_result_metadata(const texsolve_result * result);
+
+/**
+ * Apply locale environment selection to the host process. Executables call
+ * this once at startup; library initialization itself does not change process
+ * locale or environment variables.
+ */
+TEXSOLVE_API void TEXSOLVE_CALL texsolve_initialize_process_locale(void);
+
+/**
+ * Translate one GetText message id into UTF-8 bytes in a caller buffer.
+ *
+ * Args:
+ *   message_id: Message id bytes.
+ *   buffer: Destination buffer, or NULL with buffer_capacity 0 to query size.
+ *   buffer_capacity: Capacity of buffer in bytes, including the NUL terminator.
+ *   required_size: Receives UTF-8 byte count excluding the NUL terminator.
+ * Returns:
+ *   TEXSOLVE_STATUS_OK on success, RESOURCE_LIMIT when the buffer is too small
+ *   (required_size is still set), or INVALID_ARGUMENT/INTERNAL_ERROR.
+ */
+TEXSOLVE_API texsolve_status TEXSOLVE_CALL texsolve_translate_message(
+    texsolve_string_view message_id,
+    char * buffer,
+    size_t buffer_capacity,
+    size_t * required_size
+);
+
+/**
+ * Parse one request with the effective context limits and return the
+ * deterministic debug AST text in the exact field of a symbolic result.
+ * Does not evaluate the request or modify the context.
+ */
+TEXSOLVE_API texsolve_status TEXSOLVE_CALL texsolve_debug_ast(
+    texsolve_context * ctx,
+    const texsolve_request * request,
+    texsolve_result ** out
+);
 
 #ifdef __cplusplus
 }

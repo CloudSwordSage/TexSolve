@@ -6,12 +6,48 @@
 #include <string>
 #include <string_view>
 
-#include "texsolve/i18n/translation.hpp"
-
 namespace texsolve::cli {
 
+    std::string translate_message(std::string_view message) {
+        const texsolve_string_view id{message.data(), message.size()};
+        std::size_t required = 0;
+        auto status = texsolve_translate_message(id, nullptr, 0, &required);
+        if (status != TEXSOLVE_STATUS_OK &&
+            status != TEXSOLVE_STATUS_RESOURCE_LIMIT) {
+            return std::string(message);
+        }
+        std::string translated(required + 1, '\0');
+        status = texsolve_translate_message(
+            id,
+            translated.data(),
+            translated.size(),
+            &required
+        );
+        if (status != TEXSOLVE_STATUS_OK)
+            return std::string(message);
+        translated.resize(required);
+        return translated;
+    }
+
+    std::string translate_format_message(
+        std::string_view message,
+        std::initializer_list<std::string> args
+    ) {
+        std::string result = translate_message(message);
+        std::size_t index = 0;
+        for (const auto & argument : args) {
+            const std::string marker = "{" + std::to_string(index++) + "}";
+            for (std::size_t position = result.find(marker);
+                 position != std::string::npos;
+                 position = result.find(marker, position + argument.size())) {
+                result.replace(position, marker.size(), argument);
+            }
+        }
+        return result;
+    }
+
     void print_help() {
-        std::cout << texsolve::i18n::translate(
+        std::cout << translate_message(
             "Usage: texsolve [options] [operation] [expression]\n"
             "       texsolve [options] --file <path>\n"
             "       texsolve --repl\n\n"
@@ -36,7 +72,7 @@ namespace texsolve::cli {
     }
 
     void print_repl_help() {
-        std::cout << texsolve::i18n::translate(
+        std::cout << translate_message(
             "REPL commands:\n"
             "  :help, :h                 Show this help\n"
             "  :help backend, :h backend List backend choices\n"
@@ -50,7 +86,7 @@ namespace texsolve::cli {
     }
 
     void print_backend_help() {
-        std::cout << texsolve::i18n::translate(
+        std::cout << translate_message(
             "Backend choices:\n"
             "  symbolic: auto, symengine, ginac\n"
             "  linear: auto, eigen, armadillo\n"
@@ -65,26 +101,40 @@ namespace texsolve::cli {
     }
 
     namespace {
+        const texsolve_result * find_named_child(
+            const texsolve_result * result,
+            std::string_view name
+        ) {
+            for (std::size_t index = 0;
+                 index < texsolve_result_child_count(result);
+                 ++index) {
+                const auto * child = texsolve_result_child(result, index);
+                if (text(texsolve_result_name(child)) == name)
+                    return child;
+            }
+            return nullptr;
+        }
+
         std::string kind_name(int32_t kind) {
             switch (kind) {
                 case TEXSOLVE_RESULT_LIST:
-                    return texsolve::i18n::translate("list");
+                    return translate_message("list");
                 case TEXSOLVE_RESULT_MAPPING:
-                    return texsolve::i18n::translate("mapping");
+                    return translate_message("mapping");
                 case TEXSOLVE_RESULT_MATRIX:
-                    return texsolve::i18n::translate("matrix");
+                    return translate_message("matrix");
                 case TEXSOLVE_RESULT_ROOT_SET:
-                    return texsolve::i18n::translate("roots");
+                    return translate_message("roots");
                 case TEXSOLVE_RESULT_ROOT:
-                    return texsolve::i18n::translate("root");
+                    return translate_message("root");
                 case TEXSOLVE_RESULT_OPTIMUM:
-                    return texsolve::i18n::translate("optimum");
+                    return translate_message("optimum");
                 case TEXSOLVE_RESULT_TRAJECTORY:
-                    return texsolve::i18n::translate("trajectory");
+                    return translate_message("trajectory");
                 case TEXSOLVE_RESULT_SAMPLE:
-                    return texsolve::i18n::translate("sample");
+                    return translate_message("sample");
                 default:
-                    return texsolve::i18n::translate("value");
+                    return translate_message("value");
             }
         }
     } // namespace
@@ -132,15 +182,26 @@ namespace texsolve::cli {
 
     void print_definitions(texsolve_context * context) {
         texsolve_result * snapshot = nullptr;
-        if (texsolve_context_snapshot(context, &snapshot) ==
-            TEXSOLVE_STATUS_OK) {
-            const auto * variables = texsolve_result_child(snapshot, 0);
-            const auto * functions = texsolve_result_child(snapshot, 1);
-            std::cout << texsolve_result_child_count(variables) << ' '
-                      << texsolve::i18n::translate("variables, ")
-                      << texsolve_result_child_count(functions) << ' '
-                      << texsolve::i18n::translate("functions\n");
+        const auto status = texsolve_context_snapshot(context, &snapshot);
+        if (status != TEXSOLVE_STATUS_OK || snapshot == nullptr) {
+            texsolve_result_destroy(snapshot);
+            std::cerr << translate_message("failed to list definitions\n");
+            return;
         }
+        const auto * variables = find_named_child(snapshot, "variables");
+        const auto * functions = find_named_child(snapshot, "functions");
+        if (variables == nullptr || functions == nullptr) {
+            texsolve_result_destroy(snapshot);
+            std::cerr << translate_message(
+                "snapshot is missing definition collections\n"
+            );
+            return;
+        }
+        std::cout << translate_format_message(
+            "{0} variables, {1} functions\n",
+            {std::to_string(texsolve_result_child_count(variables)),
+             std::to_string(texsolve_result_child_count(functions))}
+        );
         texsolve_result_destroy(snapshot);
     }
 

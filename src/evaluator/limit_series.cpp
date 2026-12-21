@@ -23,10 +23,8 @@ namespace texsolve::evaluator {
         constexpr unsigned kMaxSeriesShift = 4;
 
         bool finite_backend_value(const RCP<const Basic> & value) {
-            const std::string rendered = SymEngine::str(*value);
-            return rendered != "nan" && rendered != "NaN" &&
-                   rendered.find("ComplexInf") == std::string::npos &&
-                   rendered.find("oo") == std::string::npos;
+            return !SymEngine::is_a<SymEngine::NaN>(*value) &&
+                   !SymEngine::is_a<SymEngine::Infty>(*value);
         }
 
         struct LimitSearch {
@@ -61,7 +59,8 @@ namespace texsolve::evaluator {
 
         LimitSearch one_sided_limit_series(
             const RCP<const Basic> & expression,
-            const RCP<const SymEngine::Symbol> & h
+            const RCP<const SymEngine::Symbol> & h,
+            uint32_t max_iterations = kMaxSeriesShift
         );
 
         std::optional<bool> oscillatory_function_status(
@@ -259,9 +258,13 @@ namespace texsolve::evaluator {
 
         LimitSearch laurent_series_limit(
             const RCP<const Basic> & expression,
-            const RCP<const SymEngine::Symbol> & h
+            const RCP<const SymEngine::Symbol> & h,
+            uint32_t max_iterations
         ) {
-            for (unsigned shift = 0; shift <= kMaxSeriesShift; ++shift) {
+            const unsigned shift_limit =
+                static_cast<unsigned>((std::min<uint32_t>)(kMaxSeriesShift,
+                                                           max_iterations));
+            for (unsigned shift = 0; shift <= shift_limit; ++shift) {
                 try {
                     const auto shifted_expression =
                         shift == 0 ? expression
@@ -279,7 +282,9 @@ namespace texsolve::evaluator {
                         h,
                         shift
                     );
-                } catch (...) {
+                } catch (const std::exception &) {
+                    if (shift == shift_limit)
+                        return {};
                 }
             }
             return LimitSearch{};
@@ -290,7 +295,8 @@ namespace texsolve::evaluator {
         // expand poles.
         LimitSearch one_sided_limit_series(
             const RCP<const Basic> & expression,
-            const RCP<const SymEngine::Symbol> & h
+            const RCP<const SymEngine::Symbol> & h,
+            uint32_t max_iterations
         ) {
             if (!SymEngine::has_symbol(*expression, *h))
                 return {expression, false};
@@ -301,8 +307,9 @@ namespace texsolve::evaluator {
                     return *result;
                 if (auto result = base_one_power_series_limit(expression, h))
                     return *result;
-                return laurent_series_limit(expression, h);
-            } catch (...) {
+                return laurent_series_limit(expression, h, max_iterations);
+            } catch (const std::exception &) {
+                return {};
             }
             return {};
         }
@@ -327,7 +334,8 @@ namespace texsolve::evaluator {
                         replacements[expression] =
                             value > 0.0 ? argument : SymEngine::neg(argument);
                     }
-                } catch (...) {
+                } catch (const std::exception &) {
+                    return;
                 }
                 return;
             }
@@ -365,6 +373,7 @@ namespace texsolve::evaluator {
                 const RCP<const SymEngine::Symbol> & variable;
                 std::string variable_name;
                 std::chrono::steady_clock::time_point deadline;
+                uint32_t max_iterations = kMaxSeriesShift;
         };
 
         LimitSearch limit_at_infinity(
@@ -396,10 +405,15 @@ namespace texsolve::evaluator {
                 const auto substituted = expression->subs({
                     {context.variable, reciprocal}
                 });
-                auto outcome = one_sided_limit_series(substituted, h);
+                auto outcome = one_sided_limit_series(
+                    substituted,
+                    h,
+                    context.max_iterations
+                );
                 if (outcome.value || outcome.does_not_exist)
                     return outcome;
-            } catch (...) {
+            } catch (const std::exception &) {
+                return {};
             }
             return {};
         }
@@ -411,6 +425,7 @@ namespace texsolve::evaluator {
             const LimitContext & context
         ) {
             auto rewritten = expression;
+            bool direct_rewrite_failed = false;
             try {
                 const double target_value = SymEngine::eval_double(*target);
                 if (std::isfinite(target_value)) {
@@ -438,8 +453,10 @@ namespace texsolve::evaluator {
                         }
                     }
                 }
-            } catch (...) {
+            } catch (const std::exception &) {
+                direct_rewrite_failed = true;
             }
+            (void)direct_rewrite_failed;
             return rewritten;
         }
 
@@ -453,14 +470,19 @@ namespace texsolve::evaluator {
                 return {};
             const auto rewritten =
                 rewrite_limit_expression(expression, target, side, context);
+            bool direct_substitution_ok = false;
             try {
                 const auto direct = rewritten->subs({
                     {context.variable, target}
                 });
-                if (finite_backend_value(direct))
+                if (finite_backend_value(direct)) {
+                    direct_substitution_ok = true;
                     return {direct, false};
-            } catch (...) {
+                }
+            } catch (const std::exception &) {
+                direct_substitution_ok = false;
             }
+            (void)direct_substitution_ok;
             try {
                 const auto h = fresh_limit_symbol(rewritten);
                 const auto offset = SymEngine::add(
@@ -470,10 +492,15 @@ namespace texsolve::evaluator {
                 const auto substituted = rewritten->subs({
                     {context.variable, offset}
                 });
-                auto outcome = one_sided_limit_series(substituted, h);
+                auto outcome = one_sided_limit_series(
+                    substituted,
+                    h,
+                    context.max_iterations
+                );
                 if (outcome.value || outcome.does_not_exist)
                     return outcome;
-            } catch (...) {
+            } catch (const std::exception &) {
+                return {};
             }
             return {};
         }
@@ -552,7 +579,6 @@ namespace texsolve::evaluator {
             uint32_t max_iterations,
             std::chrono::steady_clock::time_point deadline
         ) {
-            (void)max_iterations;
             if (root.children.size() != 2)
                 return {};
             try {
@@ -565,13 +591,19 @@ namespace texsolve::evaluator {
                     SymEngine::symbol(symbol_name(variable_name));
                 const auto target =
                     SymEngine::parse(to_backend_syntax(root.children[0]));
-                const std::string target_text = SymEngine::str(*target);
                 const Node & body = root.children[1];
-                const LimitContext
-                    context{bindings, variable, variable_name, deadline};
-                if (target_text.find("oo") != std::string::npos) {
+                const LimitContext context{
+                    bindings,
+                    variable,
+                    variable_name,
+                    deadline,
+                    max_iterations
+                };
+                if (SymEngine::is_a<SymEngine::Infty>(*target)) {
+                    const auto & infinity =
+                        SymEngine::down_cast<const SymEngine::Infty &>(*target);
                     const int infinity_sign =
-                        target_text.starts_with("-") ? -1 : 1;
+                        infinity.is_negative_infinity() ? -1 : 1;
                     return limit_at_infinity(body, infinity_sign, context);
                 }
                 const auto expression = symengine_expression(body, bindings);
@@ -581,9 +613,9 @@ namespace texsolve::evaluator {
                     direction,
                     context
                 );
-            } catch (...) {
+            } catch (const std::exception &) {
+                return {};
             }
-            return {};
         }
     } // namespace
 

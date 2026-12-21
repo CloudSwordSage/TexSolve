@@ -8,6 +8,7 @@ namespace texsolve::solver {
 
     struct OdeRequest {
             const Node & root;
+            const std::map<std::string, Node> & bindings;
             uint32_t max_iterations;
             uint32_t deadline_ms;
             uint32_t precision;

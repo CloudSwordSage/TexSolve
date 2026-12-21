@@ -1,6 +1,7 @@
 #include "texsolve/parser/parser.hpp"
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -37,13 +38,18 @@ namespace texsolve::parser {
     ) const {
         if (text.empty())
             return std::nullopt;
-        unsigned value = 0;
         for (const char ch : text) {
             if (!std::isdigit(static_cast<unsigned char>(ch)))
                 return std::nullopt;
-            value = value * 10 + static_cast<unsigned>(ch - '0');
         }
-        return value == 0 ? std::nullopt : std::optional<unsigned>(value);
+        unsigned value = 0;
+        const auto [end, error] =
+            std::from_chars(text.data(), text.data() + text.size(), value);
+        if (error != std::errc{} || end != text.data() + text.size() ||
+            value == 0) {
+            return std::nullopt;
+        }
+        return value;
     }
 
     std::optional<std::string> Parser::relation_operator() {
@@ -137,7 +143,49 @@ namespace texsolve::parser {
         error_ = true;
         message_ = std::move(message);
         error_pos_ = std::min(position, input_.size());
+        error_end_ = std::min(input_.size(), error_pos_ + 1);
         diagnostic_code_ = code;
+    }
+
+    void Parser::fail_range(
+        std::string message,
+        std::size_t begin,
+        std::size_t end,
+        int32_t code
+    ) {
+        if (error_)
+            return;
+        error_ = true;
+        message_ = std::move(message);
+        error_pos_ = std::min(begin, input_.size());
+        error_end_ = std::min(std::max(end, error_pos_ + 1), input_.size());
+        diagnostic_code_ = code;
+    }
+
+    bool Parser::validate_derivative_shapes(
+        const Node & node,
+        bool inside_ode
+    ) {
+        const bool ode_context = inside_ode || node.kind == NodeKind::Ode;
+        if (node.kind == NodeKind::Derivative && !ode_context &&
+            node.children.size() != 1) {
+            const std::size_t begin =
+                node.begin > offset_ ? node.begin - offset_ : 0;
+            const std::size_t end =
+                node.end > offset_ ? node.end - offset_ : begin;
+            fail_range(
+                "derivative requires an expression",
+                begin,
+                end,
+                TEXSOLVE_DIAGNOSTIC_INCOMPLETE_PROBLEM
+            );
+            return false;
+        }
+        for (const auto & child : node.children) {
+            if (!validate_derivative_shapes(child, ode_context))
+                return false;
+        }
+        return true;
     }
 
 } // namespace texsolve::parser

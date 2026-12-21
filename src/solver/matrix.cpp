@@ -286,7 +286,7 @@ namespace texsolve::solver {
     ) {
         SolverNode result;
         result.kind = TEXSOLVE_RESULT_MATRIX;
-        result.backend = "eigen";
+        result.backend = "symengine";
         for (unsigned row = 0; row < matrix.nrows(); ++row) {
             SolverNode row_node;
             row_node.kind = TEXSOLVE_RESULT_LIST;

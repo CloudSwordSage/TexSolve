@@ -1,51 +1,91 @@
-#include "texsolve/cli/repl_line_editor.hpp"
+#define BOOST_TEST_MODULE TexSolveReplLineEditor
+#include <boost/test/included/unit_test.hpp>
 
-#ifdef NDEBUG
-#undef NDEBUG
-#endif
-#include <cassert>
 #include <string>
 #include <vector>
 
-int main() {
+#include "texsolve/cli/repl_line_editor.hpp"
+
+namespace {
+    std::string ascii(const std::wstring & value) {
+        return std::string(value.begin(), value.end());
+    }
+} // namespace
+
+BOOST_AUTO_TEST_CASE(navigates_and_cancels_line_editing) {
     using texsolve::cli::ReplLineEditor;
 
     const std::vector<std::wstring> history{L"first", L"second"};
     ReplLineEditor editor;
 
     editor.insert(L'x');
-    assert(!editor.previous(history));
-    assert(editor.text() == L"x");
-    assert(editor.cancel());
-    assert(editor.text().empty());
+    BOOST_TEST(!editor.previous(history));
+    BOOST_TEST(ascii(editor.text()) == "x");
+    BOOST_TEST(editor.cancel());
+    BOOST_TEST(editor.text().empty());
 
-    assert(editor.previous(history));
-    assert(editor.text() == L"second");
-    assert(editor.previous(history));
-    assert(editor.text() == L"first");
-    assert(editor.next(history));
-    assert(editor.text() == L"second");
-    assert(editor.next(history));
-    assert(editor.text().empty());
+    BOOST_TEST(editor.previous(history));
+    BOOST_TEST(ascii(editor.text()) == "second");
+    BOOST_TEST(editor.previous(history));
+    BOOST_TEST(ascii(editor.text()) == "first");
+    BOOST_TEST(editor.next(history));
+    BOOST_TEST(ascii(editor.text()) == "second");
+    BOOST_TEST(editor.next(history));
+    BOOST_TEST(editor.text().empty());
 
-    assert(editor.previous(history));
-    assert(editor.left());
-    assert(editor.right());
-    assert(editor.left());
+    BOOST_TEST(editor.previous(history));
+    BOOST_TEST(editor.left());
+    BOOST_TEST(editor.right());
+    BOOST_TEST(editor.left());
     editor.insert(L'!');
-    assert(editor.text() == L"secon!d");
+    BOOST_TEST(ascii(editor.text()) == "secon!d");
     editor.home();
-    assert(editor.erase());
+    BOOST_TEST(editor.erase());
     editor.end();
-    assert(editor.backspace());
-    assert(editor.text() == L"econ!");
-    assert(editor.cancel());
-    assert(!editor.cancel());
+    BOOST_TEST(editor.backspace());
+    BOOST_TEST(ascii(editor.text()) == "econ!");
+    BOOST_TEST(editor.cancel());
+    BOOST_TEST(!editor.cancel());
+}
+
+BOOST_AUTO_TEST_CASE(editing_a_history_entry_exits_navigation) {
+    using texsolve::cli::ReplLineEditor;
+
+    const std::vector<std::wstring> history{L"one", L"two"};
+    ReplLineEditor editor;
+    BOOST_TEST(editor.previous(history));
+    BOOST_TEST(ascii(editor.text()) == "two");
+    editor.insert(L'!');
+    BOOST_TEST(ascii(editor.text()) == "two!");
+    BOOST_TEST(!editor.previous(history));
+    BOOST_TEST(!editor.next(history));
+    BOOST_TEST(ascii(editor.text()) == "two!");
+
+    BOOST_TEST(editor.cancel());
+    BOOST_TEST(editor.previous(history));
+    BOOST_TEST(editor.backspace());
+    BOOST_TEST(!editor.previous(history));
+    BOOST_TEST(!editor.next(history));
+    BOOST_TEST(ascii(editor.text()) == "tw");
+
+    BOOST_TEST(editor.cancel());
+    BOOST_TEST(editor.previous(history));
+    editor.home();
+    BOOST_TEST(editor.erase());
+    BOOST_TEST(!editor.next(history));
+    BOOST_TEST(ascii(editor.text()) == "wo");
+}
+
+BOOST_AUTO_TEST_CASE(handles_surrogate_pairs) {
+    using texsolve::cli::ReplLineEditor;
 
     ReplLineEditor unicode;
     unicode.insert(static_cast<wchar_t>(0xD83D));
     unicode.insert(static_cast<wchar_t>(0xDE00));
-    assert(unicode.left() && unicode.cursor() == 0);
-    assert(unicode.right() && unicode.cursor() == 2);
-    assert(unicode.backspace() && unicode.text().empty());
+    BOOST_TEST(unicode.left());
+    BOOST_TEST(unicode.cursor() == 0);
+    BOOST_TEST(unicode.right());
+    BOOST_TEST(unicode.cursor() == 2);
+    BOOST_TEST(unicode.backspace());
+    BOOST_TEST(unicode.text().empty());
 }

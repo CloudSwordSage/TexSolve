@@ -160,7 +160,10 @@ namespace texsolve::mcp::tools {
                 return false;
             }
 
-            bool read_bindings(std::vector<BindingStorage> & out);
+            bool read_bindings(
+                std::vector<BindingStorage> & out,
+                bool required = false
+            );
             bool read_residuals(std::vector<std::string> & out);
             bool read_backend_options(
                 const ToolDefinition & tool,
@@ -171,7 +174,6 @@ namespace texsolve::mcp::tools {
             bool read_binding_value(
                 const Json & value,
                 std::string_view key,
-                bool required,
                 std::string & out
             );
             bool read_binding_entry(

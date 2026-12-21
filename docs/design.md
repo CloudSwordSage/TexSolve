@@ -111,15 +111,21 @@ Result tree 只保留公开所需数据：节点 kind、可选名称、精确 La
 
 ## 10. 代码组织与命名空间
 
-实现按模块分目录存放于 `src/`：`core/` 负责 C ABI 门面、结果树、请求校验、
-绑定解析、函数展开与调度；`parser/` 负责 LaTeX 解析与调试 AST；`evaluator/`
-负责符号求值、微积分、极限、数值求积与后端适配；`solver/` 负责线性代数、方程、
-不等式、优化与 ODE；`mcp/` 按 JSON、Context、协议与工具实现细分，工具实现位于
-`mcp/tools/`；`cli/` 负责参数解析、REPL 与控制台渲染；`i18n/` 负责翻译加载。
+实现按模块分目录存放于 `src/`：`model/` 负责中立的数据模型、限额和解析诊断 DTO；`parser/`
+负责 LaTeX 解析、调试文本渲染与源区间；`symbolic/` 负责 evaluator 与 solver 共享的 AST
+到后端表达式转换、后端标量分类和 LaTeX 规范化；`evaluator/` 负责符号求值、微积分、极限、
+数值求积与后端适配；`solver/` 负责线性代数、方程、不等式、优化与 ODE；`core/` 负责 C ABI
+门面、结果树、请求校验、绑定解析、函数展开与调度；`mcp/` 按 JSON、Context、协议与工具
+实现细分，工具实现位于 `mcp/tools/`；`cli/` 负责参数解析、REPL 与控制台渲染，只通过公开
+C ABI 访问引擎；`i18n/` 负责翻译加载，库初始化不修改宿主进程 locale 或环境变量。
+
+模块依赖为有向无环图：`model` 无内部依赖；`parser`、`evaluator`、`solver` 只依赖 `model`
+与 `symbolic`，其中 `symbolic` 只依赖 `model`；`core` 依赖 `model`、`parser`、`symbolic`、
+`evaluator`、`solver` 与 `i18n`；`cli` 与 `mcp` 通过公开 C ABI 访问引擎。
 
 模块内部头文件位于同名 `include/texsolve/<module>/` 目录，只有 `include/common/`
-对外安装。内部实现使用 `texsolve::core`、`texsolve::parser`、`texsolve::evaluator`、
-`texsolve::solver`、`texsolve::cli` 与 `texsolve::mcp::tools` 命名空间；公开 C ABI
-保持 `extern "C"`，`evaluate`、`solve_problem`、`parse_for_debug` 等跨模块入口
+对外安装。内部实现使用 `texsolve::core`、`texsolve::parser`、`texsolve::symbolic`、
+`texsolve::evaluator`、`texsolve::solver`、`texsolve::cli` 与 `texsolve::mcp::tools`
+命名空间；公开 C ABI 保持 `extern "C"`，`evaluate`、`solve_problem`、`parse` 等跨模块入口
 保留在 `texsolve` 命名空间。MCP 的 JSON、Context 与协议类型因既有内部调用仍位于
 `texsolve::mcp`。仅在单个实现文件内使用的辅助函数、类型和别名放入匿名命名空间。

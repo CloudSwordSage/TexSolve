@@ -8,7 +8,8 @@
 #include <utility>
 #include <vector>
 
-#include "texsolve/core/ast.hpp"
+#include "texsolve/model/ast.hpp"
+#include "texsolve/parser/api.hpp"
 
 namespace texsolve::parser {
 
@@ -89,6 +90,8 @@ namespace texsolve::parser {
             std::optional<unsigned> parse_positive_integer(
                 std::string_view text
             ) const;
+            /** Reject derivative nodes that have no body outside an ODE. */
+            bool validate_derivative_shapes(const Node & node, bool inside_ode);
             std::optional<std::string> relation_operator();
             bool starts_primary() const;
             void consume_spacing();
@@ -112,6 +115,30 @@ namespace texsolve::parser {
                 std::size_t position,
                 int32_t code = TEXSOLVE_DIAGNOSTIC_UNEXPECTED_TOKEN
             );
+            void fail_range(
+                std::string message,
+                std::size_t begin,
+                std::size_t end,
+                int32_t code = TEXSOLVE_DIAGNOSTIC_UNEXPECTED_TOKEN
+            );
+
+            class DepthGuard {
+                public:
+                    explicit DepthGuard(Parser & parser) : parser_(parser) {
+                        ++parser_.depth_;
+                    }
+                    ~DepthGuard() {
+                        --parser_.depth_;
+                    }
+                    DepthGuard(const DepthGuard &) = delete;
+                    DepthGuard & operator=(const DepthGuard &) = delete;
+                    bool exceeded() const {
+                        return parser_.depth_ > parser_.max_depth_;
+                    }
+
+                private:
+                    Parser & parser_;
+            };
 
             std::string_view input_;
             uint32_t max_depth_;
@@ -123,6 +150,7 @@ namespace texsolve::parser {
             bool error_ = false;
             std::string message_;
             std::size_t error_pos_ = 0;
+            std::size_t error_end_ = 0;
             int32_t diagnostic_code_ = TEXSOLVE_DIAGNOSTIC_UNEXPECTED_TOKEN;
             bool allow_ode_clause_ = false;
             bool limit_target_ = false;

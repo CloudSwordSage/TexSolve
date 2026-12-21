@@ -6,9 +6,6 @@
 #include <string_view>
 
 #include "texsolve/cli/render.hpp"
-#include "texsolve/i18n/translation.hpp"
-#include "texsolve/core/ast.hpp"
-#include "texsolve/core/limits.hpp"
 
 namespace texsolve::cli {
 
@@ -46,20 +43,22 @@ namespace texsolve::cli {
         int operation,
         bool debug
     ) {
-        if (debug) {
-            const auto parsed = texsolve::parse_for_debug(
-                input,
-                texsolve::kDefaultMaxNestingDepth,
-                texsolve::kDefaultMaxAstNodes
-            );
-            if (parsed.ok)
-                std::cerr << parsed.ast;
-        }
         texsolve_request request{};
         request.struct_size = sizeof(request);
         request.abi_version = TEXSOLVE_ABI_VERSION;
         request.operation = operation;
         request.latex = {input.data(), input.size()};
+        if (debug) {
+            texsolve_result * ast_result = nullptr;
+            const auto debug_status =
+                texsolve_debug_ast(context, &request, &ast_result);
+            if (debug_status == TEXSOLVE_STATUS_OK && ast_result != nullptr) {
+                const auto ast = text(texsolve_result_exact_latex(ast_result));
+                if (!ast.empty())
+                    std::cerr << ast;
+            }
+            texsolve_result_destroy(ast_result);
+        }
         texsolve_result * result = nullptr;
         const auto status = texsolve_execute(context, &request, &result);
         if (status == TEXSOLVE_STATUS_OK && result != nullptr) {
@@ -68,9 +67,12 @@ namespace texsolve::cli {
             if (text(texsolve_result_exact_latex(result)).empty() &&
                 !text(texsolve_result_approximation(result)).empty()) {
                 const auto backend = text(texsolve_result_backend(result));
-                if (!backend.empty())
-                    std::cout << texsolve::i18n::translate("  backend: ")
-                              << backend << '\n';
+                if (!backend.empty()) {
+                    std::cout << translate_format_message(
+                        "  backend: {0}\n",
+                        {backend}
+                    );
+                }
                 print_metadata(result, "precision_digits");
             }
         }

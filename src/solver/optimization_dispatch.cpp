@@ -70,12 +70,12 @@ namespace texsolve::solver {
                 );
             }
             const LeastSquaresRequest least_squares_request{
-                request.root,
-                request.bindings,
-                request.residuals,
-                request.max_iterations,
-                request.deadline_ms,
-                request.precision_digits
+                .root = request.root,
+                .bindings = request.bindings,
+                .residuals = request.residuals,
+                .max_iterations = request.max_iterations,
+                .deadline_ms = request.deadline_ms,
+                .precision = request.precision_digits
             };
             return solve_least_squares(least_squares_request);
         }
@@ -85,13 +85,13 @@ namespace texsolve::solver {
             const Node & root
         ) {
             return OptimizationRequest{
-                root,
-                request.bindings,
-                request.lower_bounds,
-                request.upper_bounds,
-                request.max_iterations,
-                request.deadline_ms,
-                request.precision_digits
+                .root = root,
+                .bindings = request.bindings,
+                .lower_bounds = request.lower_bounds,
+                .upper_bounds = request.upper_bounds,
+                .max_iterations = request.max_iterations,
+                .deadline_ms = request.deadline_ms,
+                .precision = request.precision_digits
             };
         }
 

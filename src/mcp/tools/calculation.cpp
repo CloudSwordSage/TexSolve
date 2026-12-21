@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -114,12 +115,13 @@ namespace texsolve::mcp::tools {
             RequestStorage & storage,
             std::string & error
         ) {
-            if (tool.exposes_bindings &&
-                !reader.read_bindings(storage.bindings))
-                return false;
+            if (tool.exposes_bindings && !tool.exposes_optimization) {
+                if (!reader.read_bindings(storage.bindings))
+                    return false;
+            }
             if (!tool.exposes_optimization)
                 return true;
-            if (!reader.read_bindings(storage.bindings))
+            if (!reader.read_bindings(storage.bindings, true))
                 return false;
             if (!reader.read_residuals(storage.residuals))
                 return false;
@@ -231,22 +233,26 @@ namespace texsolve::mcp::tools {
             std::string text;
             bool truncated = false;
             render_result(result, 0, text, truncated);
+            if (text.empty())
+                append_bounded_text(text, "(empty result)", truncated);
+            append_bounded_text(text, "\nkind: ", truncated);
+            append_bounded_text(
+                text,
+                result_kind_name(texsolve_result_kind(result)),
+                truncated
+            );
+            append_bounded_text(text, "\n", truncated);
             const std::string backend =
                 string_of(texsolve_result_backend(result));
-            if (text.empty())
-                text = "(empty result)";
-            text += "\nkind: ";
-            text += result_kind_name(texsolve_result_kind(result));
-            text += "\n";
             if (!backend.empty()) {
-                text += "backend: ";
-                text += backend;
-                text += "\n";
+                append_bounded_text(text, "backend: ", truncated);
+                append_bounded_text(text, backend, truncated);
+                append_bounded_text(text, "\n", truncated);
             }
             const std::string warnings = diagnostics_text(result);
             if (!warnings.empty()) {
-                text += "diagnostics:\n";
-                text += warnings;
+                append_bounded_text(text, "diagnostics:\n", truncated);
+                append_bounded_text(text, warnings, truncated);
             }
             return text;
         }
@@ -272,25 +278,20 @@ namespace texsolve::mcp::tools {
             attach_request_bindings(storage, request, bindings);
             attach_request_residuals(storage, request, residuals);
 
-            texsolve_result * result = nullptr;
+            texsolve_result * raw_result = nullptr;
             const texsolve_status status =
-                texsolve_execute(context, &request, &result);
+                texsolve_execute(context, &request, &raw_result);
+            ResultHandle result(raw_result);
             if (status != TEXSOLVE_STATUS_OK) {
-                ToolResult outcome = tool_error(
+                return tool_error(
                     std::string("computation failed with status ") +
                         std::string(status_name(status)),
-                    result
+                    result.get()
                 );
-                texsolve_result_destroy(result);
-                return outcome;
             }
-            if (result == nullptr) {
-                texsolve_result_destroy(result);
+            if (!result)
                 return tool_error("the engine returned no result");
-            }
-            ToolResult outcome = build_calculation_outcome(result);
-            texsolve_result_destroy(result);
-            return outcome;
+            return build_calculation_outcome(result.get());
         }
     } // namespace
 
@@ -305,7 +306,7 @@ namespace texsolve::mcp::tools {
             return tool_error(error);
 
         texsolve_context * context = nullptr;
-        ScopedContext temporary;
+        std::optional<ScopedContext> temporary;
         if (arguments.find("context_id") != nullptr) {
             std::string context_id;
             ArgumentReader reader(arguments, error);
@@ -316,9 +317,10 @@ namespace texsolve::mcp::tools {
                 return tool_error(lookup.error);
             context = lookup.context;
         } else {
-            if (!temporary.error().empty())
-                return tool_error(temporary.error());
-            context = temporary.get();
+            temporary.emplace();
+            if (!temporary->error().empty())
+                return tool_error(temporary->error());
+            context = temporary->get();
         }
         if (context == nullptr)
             return tool_error("failed to obtain a TexSolve context");

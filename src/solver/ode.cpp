@@ -5,6 +5,8 @@
 #include <sundials/sundials_context.h>
 #include <sunnonlinsol/sunnonlinsol_fixedpoint.h>
 #include <algorithm>
+#include <cctype>
+#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
@@ -24,6 +26,44 @@ namespace texsolve::solver {
         constexpr double kMinOdeAbsoluteTolerance = 1e-16;
         constexpr double kOdeAbsoluteToleranceScale = 1e-2;
         constexpr int kFixedPointIterations = 3;
+
+        std::string ode_backend_symbol_name(const std::string & name) {
+            Node symbol;
+            symbol.kind = NodeKind::Symbol;
+            symbol.text = name;
+            return to_backend_syntax(symbol);
+        }
+
+        SymEngine::map_basic_basic ode_binding_substitutions(
+            const std::map<std::string, Node> & bindings
+        ) {
+            SymEngine::map_basic_basic substitutions;
+            for (const auto & [name, value] : bindings) {
+                substitutions[SymEngine::symbol(
+                    ode_backend_symbol_name(name)
+                )] = SymEngine::parse(to_backend_syntax(value));
+            }
+            return substitutions;
+        }
+
+        RCP<const Basic> ode_expression(
+            const Node & node,
+            const std::map<std::string, Node> & bindings
+        ) {
+            auto expression = SymEngine::parse(to_backend_syntax(node));
+            if (!bindings.empty()) {
+                const auto substitutions = ode_binding_substitutions(bindings);
+                expression = expression->subs(substitutions);
+            }
+            return expression;
+        }
+
+        double ode_scalar_value(
+            const Node & node,
+            const std::map<std::string, Node> & bindings
+        ) {
+            return SymEngine::eval_double(*ode_expression(node, bindings));
+        }
 
         struct OdeData {
                 std::vector<RCP<const Basic>> expressions;
@@ -73,6 +113,7 @@ namespace texsolve::solver {
         std::optional<SolverOutput> parse_ode_initial_value_clause(
             const Node & clause,
             const Node & left,
+            const std::map<std::string, Node> & bindings,
             OdeProblem & problem
         ) {
             std::string name = left.text;
@@ -82,7 +123,7 @@ namespace texsolve::solver {
             name.erase(std::remove(name.begin(), name.end(), '\''), name.end());
             if (primes != 0)
                 name += "_d" + std::to_string(primes);
-            const double at = scalar_value(left.children.front());
+            const double at = ode_scalar_value(left.children.front(), bindings);
             if (problem.initial_time &&
                 std::abs(*problem.initial_time - at) > kOdeTimeTolerance) {
                 return failure(
@@ -92,7 +133,8 @@ namespace texsolve::solver {
                 );
             }
             problem.initial_time = at;
-            problem.initial_values[name] = scalar_value(clause.children[1]);
+            problem.initial_values[name] =
+                ode_scalar_value(clause.children[1], bindings);
             return std::nullopt;
         }
 
@@ -100,6 +142,7 @@ namespace texsolve::solver {
             const Node & clause,
             const std::string & state,
             unsigned order,
+            const std::map<std::string, Node> & bindings,
             OdeProblem & problem
         ) {
             for (unsigned derivative = 0; derivative < order; ++derivative) {
@@ -112,9 +155,7 @@ namespace texsolve::solver {
                         ? RCP<const Basic>(SymEngine::symbol(
                               state + "_d" + std::to_string(derivative + 1)
                           ))
-                        : SymEngine::parse(
-                              to_backend_syntax(clause.children[1])
-                          )
+                        : ode_expression(clause.children[1], bindings)
                 );
             }
         }
@@ -147,6 +188,7 @@ namespace texsolve::solver {
         std::optional<SolverOutput> parse_ode_derivative_clause(
             const Node & clause,
             const Node & left,
+            const std::map<std::string, Node> & bindings,
             OdeProblem & problem
         ) {
             const auto separator = left.text.find('|');
@@ -164,23 +206,67 @@ namespace texsolve::solver {
             if (numerator.starts_with("d^")) {
                 const auto position =
                     numerator.find_first_not_of("0123456789", 2);
-                order = static_cast<unsigned>(
-                    std::stoul(numerator.substr(2, position - 2))
+                const auto digits = position == std::string::npos
+                                        ? numerator.substr(2)
+                                        : numerator.substr(2, position - 2);
+                unsigned parsed_order = 0;
+                const auto [end, error] = std::from_chars(
+                    digits.data(),
+                    digits.data() + digits.size(),
+                    parsed_order
                 );
-                state_begin = position;
+                if (digits.empty() || error != std::errc{} ||
+                    end != digits.data() + digits.size() || parsed_order == 0) {
+                    return failure(
+                        TEXSOLVE_STATUS_SEMANTIC_ERROR,
+                        TEXSOLVE_DIAGNOSTIC_INCOMPLETE_PROBLEM,
+                        "ODE derivative order is invalid"
+                    );
+                }
+                order = parsed_order;
+                state_begin =
+                    position == std::string::npos ? numerator.size() : position;
             }
-            const std::string state = numerator.substr(state_begin);
+            while (state_begin < numerator.size() &&
+                   std::isspace(
+                       static_cast<unsigned char>(numerator[state_begin])
+                   )) {
+                ++state_begin;
+            }
+            auto state_end = numerator.find_last_not_of(" \t\r\n");
+            const std::string state = state_begin >= numerator.size() ||
+                                              state_end == std::string::npos ||
+                                              state_end < state_begin
+                                          ? std::string{}
+                                          : numerator.substr(
+                                                state_begin,
+                                                state_end - state_begin + 1
+                                            );
+            if (state.empty()) {
+                return failure(
+                    TEXSOLVE_STATUS_SEMANTIC_ERROR,
+                    TEXSOLVE_DIAGNOSTIC_INCOMPLETE_PROBLEM,
+                    "ODE derivative state is missing"
+                );
+            }
             if (auto outcome =
                     parse_ode_derivative_time(denominator, problem)) {
                 return outcome;
             }
-            append_ode_derivative_states(clause, state, order, problem);
+            append_ode_derivative_states(
+                clause,
+                state,
+                order,
+                bindings,
+                problem
+            );
             problem.right_hand_sides.push_back(&clause.children[1]);
             return std::nullopt;
         }
 
         std::optional<SolverOutput> parse_ode_clauses(
             const Node & root,
+            const std::map<std::string, Node> & bindings,
             OdeProblem & problem
         ) {
             for (std::size_t index = 0; index + 2 < root.children.size();
@@ -199,6 +285,7 @@ namespace texsolve::solver {
                     if (auto outcome = parse_ode_initial_value_clause(
                             clause,
                             left,
+                            bindings,
                             problem
                         )) {
                         return outcome;
@@ -212,8 +299,12 @@ namespace texsolve::solver {
                         "DAE and BVP are unsupported"
                     );
                 }
-                if (auto outcome =
-                        parse_ode_derivative_clause(clause, left, problem)) {
+                if (auto outcome = parse_ode_derivative_clause(
+                        clause,
+                        left,
+                        bindings,
+                        problem
+                    )) {
                     return outcome;
                 }
             }
@@ -222,11 +313,13 @@ namespace texsolve::solver {
 
         bool contains_unsupported_ode_state(
             const Node & node,
-            const OdeProblem & problem
+            const OdeProblem & problem,
+            const std::map<std::string, Node> & bindings
         ) {
             if (node.kind == NodeKind::Symbol) {
                 if (node.text == problem.time || node.text == "\\pi" ||
-                    node.text == "e" || node.text == "i") {
+                    node.text == "e" || node.text == "i" ||
+                    bindings.contains(node.text)) {
                     return false;
                 }
                 return std::find(
@@ -239,13 +332,18 @@ namespace texsolve::solver {
                 node.children.begin(),
                 node.children.end(),
                 [&](const Node & child) {
-                    return contains_unsupported_ode_state(child, problem);
+                    return contains_unsupported_ode_state(
+                        child,
+                        problem,
+                        bindings
+                    );
                 }
             );
         }
 
         std::optional<SolverOutput> validate_ode_problem(
-            const OdeProblem & problem
+            const OdeProblem & problem,
+            const std::map<std::string, Node> & bindings
         ) {
             if (problem.state_names.empty() || !problem.initial_time ||
                 problem.initial_values.size() != problem.state_names.size()) {
@@ -260,7 +358,11 @@ namespace texsolve::solver {
             // non-state variable) is a DAE rather than an ODE initial value
             // problem.
             for (const Node * right_hand_side : problem.right_hand_sides) {
-                if (contains_unsupported_ode_state(*right_hand_side, problem)) {
+                if (contains_unsupported_ode_state(
+                        *right_hand_side,
+                        problem,
+                        bindings
+                    )) {
                     return failure(
                         TEXSOLVE_STATUS_UNSUPPORTED,
                         TEXSOLVE_DIAGNOSTIC_BACKEND_CAPABILITY,
@@ -274,11 +376,15 @@ namespace texsolve::solver {
         std::optional<SolverOutput> parse_ode_interval(
             const Node & root,
             const OdeProblem & problem,
+            const std::map<std::string, Node> & bindings,
             double & t0,
             double & t1
         ) {
-            t0 = scalar_value(root.children[root.children.size() - 2]);
-            t1 = scalar_value(root.children.back());
+            t0 = ode_scalar_value(
+                root.children[root.children.size() - 2],
+                bindings
+            );
+            t1 = ode_scalar_value(root.children.back(), bindings);
             if (!(t1 > t0) ||
                 std::abs(t0 - *problem.initial_time) > kOdeTimeTolerance) {
                 return failure(
@@ -302,6 +408,7 @@ namespace texsolve::solver {
                 OdeProblem & problem;
                 OdeResources resources;
                 OdeData data;
+                std::chrono::steady_clock::time_point deadline{};
                 double t0 = 0.0;
                 double t1 = 0.0;
                 int flag = 0;
@@ -324,10 +431,20 @@ namespace texsolve::solver {
         }
 
         void release_ode_resources(OdeResources & resources) {
-            CVodeFree(&resources.memory);
-            SUNNonlinSolFree(resources.nonlinear_solver);
-            N_VDestroy(resources.vector);
-            SUNContext_Free(&resources.context);
+            if (resources.memory != nullptr)
+                CVodeFree(&resources.memory);
+            if (resources.nonlinear_solver != nullptr) {
+                SUNNonlinSolFree(resources.nonlinear_solver);
+                resources.nonlinear_solver = nullptr;
+            }
+            if (resources.vector != nullptr) {
+                N_VDestroy(resources.vector);
+                resources.vector = nullptr;
+            }
+            if (resources.context != nullptr) {
+                SUNContext_Free(&resources.context);
+                resources.context = nullptr;
+            }
         }
 
         std::optional<SolverOutput> create_ode_resources(
@@ -424,13 +541,14 @@ namespace texsolve::solver {
                                   resources.memory,
                                   resources.nonlinear_solver
                               );
-            flag =
-                flag < 0
-                    ? flag
-                    : CVodeSetMaxNumSteps(
-                          resources.memory,
-                          static_cast<long>(integration.request.max_iterations)
-                      );
+            flag = flag < 0 ? flag
+                            : CVodeSetMaxNumSteps(
+                                  resources.memory,
+                                  static_cast<long>(std::min<uint32_t>(
+                                      integration.request.max_iterations,
+                                      kMaxSolverIterations
+                                  ))
+                              );
             integration.flag = flag;
         }
 
@@ -454,14 +572,8 @@ namespace texsolve::solver {
             return sample;
         }
 
-        bool ode_integration_deadline_hit(
-            const OdeIntegration & integration,
-            std::chrono::steady_clock::time_point started
-        ) {
-            return std::chrono::duration_cast<std::chrono::milliseconds>(
-                       std::chrono::steady_clock::now() - started
-                   )
-                       .count() >= integration.request.deadline_ms;
+        bool ode_integration_deadline_hit(const OdeIntegration & integration) {
+            return std::chrono::steady_clock::now() >= integration.deadline;
         }
 
         double ode_sample_target(
@@ -484,11 +596,10 @@ namespace texsolve::solver {
                 integration.request.precision
             ));
             double reached = integration.t0;
-            const auto started = std::chrono::steady_clock::now();
             for (int index = 1;
                  integration.flag >= 0 && index <= kOdeSampleCount;
                  ++index) {
-                if (ode_integration_deadline_hit(integration, started)) {
+                if (ode_integration_deadline_hit(integration)) {
                     integration.deadline_hit = true;
                     integration.flag = -1;
                     break;
@@ -554,13 +665,15 @@ namespace texsolve::solver {
             const OdeRequest & request,
             OdeProblem & problem,
             double t0,
-            double t1
+            double t1,
+            std::chrono::steady_clock::time_point deadline
         ) {
             OdeIntegration integration{
                 request,
                 problem,
                 OdeResources{},
                 OdeData{},
+                deadline,
                 0.0,
                 0.0,
                 0,
@@ -573,13 +686,20 @@ namespace texsolve::solver {
             if (auto outcome = create_ode_resources(integration)) {
                 return *outcome;
             }
-            initialize_ode_integration(integration);
-            run_ode_integration(integration);
+            try {
+                initialize_ode_integration(integration);
+                run_ode_integration(integration);
+            } catch (...) {
+                release_ode_resources(integration.resources);
+                throw;
+            }
             return finalize_ode_integration(integration);
         }
     } // namespace
 
     SolverOutput solve_ode(const OdeRequest & request) {
+        const auto deadline = std::chrono::steady_clock::now() +
+                              std::chrono::milliseconds(request.deadline_ms);
         if (request.root.kind != NodeKind::Ode ||
             request.root.children.size() < 4) {
             return failure(
@@ -589,18 +709,25 @@ namespace texsolve::solver {
             );
         }
         OdeProblem problem;
-        if (auto outcome = parse_ode_clauses(request.root, problem)) {
+        if (auto outcome =
+                parse_ode_clauses(request.root, request.bindings, problem)) {
             return *outcome;
         }
-        if (auto outcome = validate_ode_problem(problem)) {
+        if (auto outcome = validate_ode_problem(problem, request.bindings)) {
             return *outcome;
         }
         double t0 = 0.0;
         double t1 = 0.0;
-        if (auto outcome = parse_ode_interval(request.root, problem, t0, t1)) {
+        if (auto outcome = parse_ode_interval(
+                request.root,
+                problem,
+                request.bindings,
+                t0,
+                t1
+            )) {
             return *outcome;
         }
-        return integrate_ode(request, problem, t0, t1);
+        return integrate_ode(request, problem, t0, t1, deadline);
     }
 
 } // namespace texsolve::solver

@@ -386,15 +386,12 @@ namespace texsolve::solver {
             if (is_deadline_exceeded(context.deadline))
                 return std::nullopt;
             RCP<const SymEngine::Set> solutions;
-            if (context.bindings.contains(state.symbols.front())) {
-                solutions = empty_solution_set();
-            } else {
-                solutions = SymEngine::solve(state.expression, state.variable);
-            }
+            solutions = SymEngine::solve(state.expression, state.variable);
             if (is_deadline_exceeded(context.deadline))
                 return std::nullopt;
             return solutions;
-        } catch (...) {
+        } catch (const std::exception &) {
+            // A closed-form solver failure falls back to numeric search.
             return empty_solution_set();
         }
     }
@@ -496,7 +493,8 @@ namespace texsolve::solver {
                     return deadline_failure("equation solve deadline exceeded");
                 }
                 record_radical_solution_set(state, radical_solutions);
-            } catch (...) {
+            } catch (const std::exception &) {
+                return std::nullopt;
             }
             return std::nullopt;
         }

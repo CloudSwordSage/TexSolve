@@ -10,16 +10,20 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <new>
 #include <utility>
 #include <vector>
 
 #include "common/texsolve.h"
-#include "texsolve/evaluator/api.hpp"
 #include "texsolve/solver/api.hpp"
 #include "texsolve/solver/symbolic.hpp"
+#include "texsolve/symbolic/syntax.hpp"
 
 namespace texsolve::solver {
 
+    using symbolic::strip_latex_spaces;
+    using symbolic::symengine_latex;
+    using symbolic::to_backend_syntax;
     using SymEngine::Basic;
     using SymEngine::RCP;
 
@@ -36,7 +40,6 @@ namespace texsolve::solver {
             using std::invalid_argument::invalid_argument;
     };
 
-    std::string strip_latex_spaces(std::string text);
     SolverNode scalar(std::string name, double value, uint32_t precision);
     SolverNode complex_scalar(
         std::string name,
@@ -78,28 +81,46 @@ namespace texsolve::solver {
                 TEXSOLVE_DIAGNOSTIC_SINGULAR_MATRIX,
                 error.what()
             );
+        } catch (const std::invalid_argument & error) {
+            return failure(
+                TEXSOLVE_STATUS_SEMANTIC_ERROR,
+                TEXSOLVE_DIAGNOSTIC_INCOMPLETE_PROBLEM,
+                error.what()
+            );
+        } catch (const std::bad_alloc &) {
+            return failure(
+                TEXSOLVE_STATUS_RESOURCE_LIMIT,
+                TEXSOLVE_DIAGNOSTIC_ITERATION_LIMIT,
+                "matrix operation ran out of memory"
+            );
         } catch (const std::exception & error) {
             return failure(
-                TEXSOLVE_STATUS_BACKEND_UNSUPPORTED,
-                TEXSOLVE_DIAGNOSTIC_BACKEND_CAPABILITY,
-                error.what()
+                TEXSOLVE_STATUS_INTERNAL_ERROR,
+                TEXSOLVE_DIAGNOSTIC_INTERNAL_EXCEPTION,
+                std::string("matrix operation failed: ") + error.what()
             );
         }
     }
 
     /**
-     * Execute operation and map any std::exception to NO_ANALYTIC_SOLUTION
-     * with BACKEND_CAPABILITY.
+     * Execute a symbolic solver operation and map explicit math exceptions to
+     * analytic failures while keeping unknown errors internal.
      */
     template <typename Operation>
     SolverOutput handle_analytic_errors(Operation && operation) {
         try {
             return operation();
+        } catch (const std::bad_alloc &) {
+            return failure(
+                TEXSOLVE_STATUS_RESOURCE_LIMIT,
+                TEXSOLVE_DIAGNOSTIC_ITERATION_LIMIT,
+                "analytic solver ran out of memory"
+            );
         } catch (const std::exception & error) {
             return failure(
-                TEXSOLVE_STATUS_NO_ANALYTIC_SOLUTION,
-                TEXSOLVE_DIAGNOSTIC_BACKEND_CAPABILITY,
-                error.what()
+                TEXSOLVE_STATUS_INTERNAL_ERROR,
+                TEXSOLVE_DIAGNOSTIC_INTERNAL_EXCEPTION,
+                std::string("analytic solver failed: ") + error.what()
             );
         }
     }

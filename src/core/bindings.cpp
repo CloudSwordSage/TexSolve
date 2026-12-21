@@ -11,6 +11,8 @@
 #include <vector>
 
 #include "texsolve/core/result.hpp"
+#include "texsolve/core/validation.hpp"
+#include "texsolve/parser/api.hpp"
 
 namespace texsolve::core {
 
@@ -85,7 +87,7 @@ namespace texsolve::core {
                 binding.name.data,
                 binding.name.size
             );
-            const auto name_ast = texsolve::parse_for_debug(
+            const auto name_ast = texsolve::parse(
                 name_view,
                 effective.max_nesting_depth,
                 effective.max_ast_nodes
@@ -121,7 +123,7 @@ namespace texsolve::core {
                                        auto & bounds) {
                 if (view.size == 0)
                     return true;
-                auto parsed_bound = texsolve::parse_for_debug(
+                auto parsed_bound = texsolve::parse(
                     std::string_view(view.data, view.size),
                     exec.effective.max_nesting_depth,
                     exec.effective.max_ast_nodes
@@ -152,7 +154,7 @@ namespace texsolve::core {
                 binding.value_latex.data,
                 binding.value_latex.size
             );
-            auto value_ast = texsolve::parse_for_debug(
+            auto value_ast = texsolve::parse(
                 value,
                 exec.effective.max_nesting_depth,
                 exec.effective.max_ast_nodes
@@ -178,17 +180,22 @@ namespace texsolve::core {
     ) {
         if (!exec.definition) {
             for (const auto & [name, value] : exec.context.variables) {
-                auto binding = texsolve::parse_for_debug(
+                auto binding = texsolve::parse(
                     value,
                     exec.effective.max_nesting_depth,
                     exec.effective.max_ast_nodes
                 );
-                if (binding.ok) {
-                    exec.bindings.bindings.emplace(
-                        name,
-                        std::move(binding.root)
-                    );
+                if (!binding.ok) {
+                    const auto status =
+                        status_from_parse_error(binding.diagnostic_code);
+                    binding.message = "stored context variable '" + name +
+                                      "' is invalid: " + binding.message;
+                    binding.error_begin = 0;
+                    binding.error_end = exec.latex.size();
+                    *out = make_error(status, binding).release();
+                    return status;
                 }
+                exec.bindings.bindings.emplace(name, std::move(binding.root));
             }
         }
         const auto * binding_bytes =
@@ -249,7 +256,7 @@ namespace texsolve::core {
                     "aggregate input byte limit exceeded"
                 );
             }
-            const auto parsed_residual = texsolve::parse_for_debug(
+            const auto parsed_residual = texsolve::parse(
                 std::string_view(residual.data, residual.size),
                 exec.effective.max_nesting_depth,
                 exec.effective.max_ast_nodes

@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.25)
 project(TexSolveConsumer LANGUAGES C)
 
 enable_testing()
-find_package(TexSolve 1.0 CONFIG REQUIRED)
+find_package(TexSolve 1.1 CONFIG REQUIRED)
 get_filename_component(TEXSOLVE_PREFIX "${TexSolve_DIR}/../../.." ABSOLUTE)
 
 add_executable(shared_consumer consumer.c)

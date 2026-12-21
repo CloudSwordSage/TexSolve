@@ -3,6 +3,7 @@
 #include <boost/math/quadrature/gauss_kronrod.hpp>
 #include <gsl/gsl_errno.h>
 #include <gsl/gsl_integration.h>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -27,12 +28,19 @@ namespace texsolve::evaluator {
         struct NumericIntegrand {
                 RCP<const Basic> expression;
                 RCP<const SymEngine::Symbol> variable;
+                std::chrono::steady_clock::time_point deadline{};
                 bool failed = false;
+                bool deadline_hit = false;
         };
 
         double numeric_integrand(double value, void * raw) noexcept {
             auto & data = *static_cast<NumericIntegrand *>(raw);
             try {
+                if (std::chrono::steady_clock::now() >= data.deadline) {
+                    data.deadline_hit = true;
+                    data.failed = true;
+                    return std::numeric_limits<double>::quiet_NaN();
+                }
                 return SymEngine::eval_double(*data.expression->subs({
                     {data.variable, SymEngine::real_double(value)}
                 }));
@@ -122,10 +130,6 @@ namespace texsolve::evaluator {
             const QuadratureSettings & settings
         ) {
             QuadratureResult result;
-            static std::once_flag gsl_error_handler;
-            std::call_once(gsl_error_handler, [] {
-                gsl_set_error_handler_off();
-            });
             const auto workspace = allocate_gsl_workspace();
             if (!workspace) {
                 result.error_result = gsl_failure(
@@ -136,18 +140,28 @@ namespace texsolve::evaluator {
                 return result;
             }
             gsl_function function{numeric_integrand, &data};
-            const int status = gsl_integration_qag(
-                &function,
-                settings.lower,
-                settings.upper,
-                settings.tolerance,
-                settings.tolerance,
-                kGslSubintervalLimit,
-                GSL_INTEG_GAUSS61,
-                workspace.get(),
-                &result.value,
-                &result.error
-            );
+            int status = GSL_SUCCESS;
+            // ponytail: GSL only exposes a process-wide error handler. Keep
+            // the override scoped and restore the previous handler so library
+            // callers do not observe a permanently changed GSL state.
+            static std::mutex gsl_handler_mutex;
+            {
+                const std::lock_guard<std::mutex> lock(gsl_handler_mutex);
+                gsl_error_handler_t * previous = gsl_set_error_handler_off();
+                status = gsl_integration_qag(
+                    &function,
+                    settings.lower,
+                    settings.upper,
+                    settings.tolerance,
+                    settings.tolerance,
+                    kGslSubintervalLimit,
+                    GSL_INTEG_GAUSS61,
+                    workspace.get(),
+                    &result.value,
+                    &result.error
+                );
+                gsl_set_error_handler(previous);
+            }
             if (has_gsl_failure(data, status, result))
                 return result;
             result.backend_name = "gsl";
@@ -161,7 +175,10 @@ namespace texsolve::evaluator {
             Evaluation result;
             result.kind = TEXSOLVE_RESULT_REAL;
             result.name = "value";
-            result.precision_digits = precision;
+            result.precision_digits =
+                std::min<uint32_t>(precision, kMaxQuadraturePrecisionDigits);
+            result.converged = true;
+            result.termination_reason = "converged";
             const auto digits = std::min<uint32_t>(
                 precision,
                 std::numeric_limits<double>::max_digits10
@@ -178,12 +195,15 @@ namespace texsolve::evaluator {
 
         NumericIntegrand make_numeric_integrand(
             const Node & root,
-            const std::map<std::string, Node> & bindings
+            const std::map<std::string, Node> & bindings,
+            std::chrono::steady_clock::time_point deadline
         ) {
             const auto separator = root.text.find(':');
             return NumericIntegrand{
                 symengine_expression(root.children[2], bindings),
                 SymEngine::symbol(symbol_name(root.text.substr(separator + 1))),
+                deadline,
+                false,
                 false
             };
         }
@@ -237,7 +257,8 @@ namespace texsolve::evaluator {
         const Node & root,
         const std::map<std::string, Node> & bindings,
         int32_t backend,
-        uint32_t precision
+        uint32_t precision,
+        std::chrono::steady_clock::time_point deadline
     ) {
         if (root.children.size() != 3 || root.text.starts_with("iint")) {
             return failure(
@@ -246,18 +267,46 @@ namespace texsolve::evaluator {
                 "numeric integration requires one finite interval"
             );
         }
-        NumericIntegrand data = make_numeric_integrand(root, bindings);
+        if (std::chrono::steady_clock::now() >= deadline) {
+            return failure(
+                TEXSOLVE_STATUS_DEADLINE_EXCEEDED,
+                TEXSOLVE_DIAGNOSTIC_DEADLINE,
+                "numeric integration deadline exceeded",
+                backend == TEXSOLVE_INTEGRATION_BOOST_MATH ? "boost_math"
+                                                           : "gsl"
+            );
+        }
+        NumericIntegrand data =
+            make_numeric_integrand(root, bindings, deadline);
         const QuadratureSettings settings =
             numeric_integral_settings(root, bindings, precision);
         const QuadratureResult quadrature =
             run_quadrature(data, backend, settings);
         if (quadrature.error_result)
             return *quadrature.error_result;
+        if (data.deadline_hit) {
+            return failure(
+                TEXSOLVE_STATUS_DEADLINE_EXCEEDED,
+                TEXSOLVE_DIAGNOSTIC_DEADLINE,
+                "numeric integration deadline exceeded",
+                quadrature.backend_name
+            );
+        }
         if (data.failed || !std::isfinite(quadrature.value)) {
             return failure(
                 TEXSOLVE_STATUS_NOT_CONVERGED,
                 TEXSOLVE_DIAGNOSTIC_NUMERICAL_FAILURE,
                 "numeric integrand evaluation failed",
+                quadrature.backend_name
+            );
+        }
+        const double acceptance =
+            settings.tolerance * (1.0 + std::abs(quadrature.value));
+        if (!std::isfinite(quadrature.error) || quadrature.error > acceptance) {
+            return failure(
+                TEXSOLVE_STATUS_NOT_CONVERGED,
+                TEXSOLVE_DIAGNOSTIC_NOT_CONVERGED,
+                "numeric integration did not converge within tolerance",
                 quadrature.backend_name
             );
         }

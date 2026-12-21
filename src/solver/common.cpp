@@ -1,7 +1,5 @@
 #include "texsolve/solver/common.hpp"
-#include "texsolve/evaluator/api.hpp"
 #include <algorithm>
-#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
@@ -20,18 +18,6 @@ namespace texsolve::solver {
     constexpr double kScalarIntegerTolerance = 1e-12;
     constexpr double kComplexImaginaryTolerance = 1e-12;
     constexpr std::size_t kMaxRadicandDigits = 12;
-
-    std::string strip_latex_spaces(std::string text) {
-        text.erase(
-            std::remove_if(
-                text.begin(),
-                text.end(),
-                [](unsigned char ch) { return std::isspace(ch) != 0; }
-            ),
-            text.end()
-        );
-        return text;
-    }
 
     namespace {
         std::string number(double value, uint32_t precision) {
@@ -85,12 +71,8 @@ namespace texsolve::solver {
         SolverNode result;
         result.name = std::move(name);
         result.exact = symengine_latex(value);
-        if (SymEngine::is_a<SymEngine::Integer>(value))
-            result.kind = TEXSOLVE_RESULT_INTEGER;
-        else if (SymEngine::is_a<SymEngine::Rational>(value))
-            result.kind = TEXSOLVE_RESULT_RATIONAL;
-        else if (SymEngine::is_a_Complex(value)) {
-            result.kind = TEXSOLVE_RESULT_COMPLEX;
+        result.kind = symbolic::classify_symengine_scalar(value);
+        if (result.kind == TEXSOLVE_RESULT_COMPLEX) {
             const auto & complex =
                 SymEngine::down_cast<const SymEngine::ComplexBase &>(value);
             result.children.push_back(
@@ -99,14 +81,13 @@ namespace texsolve::solver {
             result.children.push_back(
                 basic_scalar("imag", *complex.imaginary_part(), precision)
             );
-        } else
-            result.kind = SymEngine::is_a_Number(value)
-                              ? TEXSOLVE_RESULT_REAL
-                              : TEXSOLVE_RESULT_SYMBOLIC;
+        }
         try {
             result.approximation =
                 number(SymEngine::eval_double(value), precision);
-        } catch (...) {
+        } catch (const std::exception &) {
+            // Symbolic values have no real double approximation.
+            result.approximation.clear();
         }
         return result;
     }

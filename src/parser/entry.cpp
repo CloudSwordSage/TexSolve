@@ -1,10 +1,11 @@
-#include "texsolve/core/ast.hpp"
-
-#include "texsolve/parser/parser.hpp"
+#include "texsolve/parser/api.hpp"
 
 #include <cstddef>
 #include <cstdint>
+#include <string>
 #include <string_view>
+
+#include "texsolve/parser/parser.hpp"
 
 namespace texsolve {
 
@@ -48,7 +49,7 @@ namespace texsolve {
         return true;
     }
 
-    ParseOutput parse_for_debug(
+    ParseOutput parse(
         std::string_view input,
         uint32_t max_depth,
         uint32_t max_nodes
@@ -57,6 +58,19 @@ namespace texsolve {
                    parser::ParserOptions{input, max_depth, max_nodes}
         )
             .run();
+    }
+
+    ParseOutput parse_for_debug(
+        std::string_view input,
+        uint32_t max_depth,
+        uint32_t max_nodes
+    ) {
+        auto output = parse(input, max_depth, max_nodes);
+        if (output.ok) {
+            output.ast.clear();
+            parser::render_node(output.root, 0, output.ast);
+        }
+        return output;
     }
 
 } // namespace texsolve
