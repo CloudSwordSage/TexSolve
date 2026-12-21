@@ -3,6 +3,9 @@
 #include "texsolve/evaluator/quadrature.hpp"
 #include "texsolve/evaluator/rational.hpp"
 #include "texsolve/evaluator/symbolic_integral.hpp"
+#include "texsolve/i18n/translation.hpp"
+#include <algorithm>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -12,6 +15,44 @@
 namespace texsolve::evaluator {
 
     namespace {
+        /** Replace bound parameter symbols outside the integration targets. */
+        Node substitute_integral_bindings(
+            const Node & node,
+            const std::map<std::string, Node> & bindings,
+            const std::vector<std::string> & variables
+        ) {
+            if (node.kind == NodeKind::Symbol &&
+                std::find(variables.begin(), variables.end(), node.text) ==
+                    variables.end()) {
+                if (const auto found = bindings.find(node.text);
+                    found != bindings.end()) {
+                    return found->second;
+                }
+            }
+            Node result = node;
+            for (auto & child : result.children) {
+                child =
+                    substitute_integral_bindings(child, bindings, variables);
+            }
+            return result;
+        }
+
+        std::vector<std::string> split_variables(std::string_view variables) {
+            std::vector<std::string> result;
+            for (std::size_t begin = 0; begin <= variables.size();) {
+                const auto end = variables.find(',', begin);
+                result.emplace_back(variables.substr(
+                    begin,
+                    end == std::string_view::npos ? variables.size() - begin
+                                                  : end - begin
+                ));
+                if (end == std::string_view::npos)
+                    break;
+                begin = end + 1;
+            }
+            return result;
+        }
+
         RCP<const Basic> bounded_primitive(
             const RCP<const Basic> & primitive,
             const RCP<const SymEngine::Symbol> & variable,
@@ -99,7 +140,9 @@ namespace texsolve::evaluator {
                 error = failure(
                     TEXSOLVE_STATUS_NO_ANALYTIC_SOLUTION,
                     TEXSOLVE_DIAGNOSTIC_BACKEND_CAPABILITY,
-                    "multiple integral normalization failed: " + bounded_latex,
+                    texsolve::i18n::translate(
+                        "multiple integral normalization failed: "
+                    ) + bounded_latex,
                     "symengine"
                 );
                 return std::nullopt;
@@ -143,26 +186,32 @@ namespace texsolve::evaluator {
             const IntegralRequest & integral,
             Evaluation result
         ) {
-            const Node & body = integral.root.children.back();
-            auto primitive = SymEngine::parse(to_backend_syntax(body));
             const auto symbol = SymEngine::symbol(integral.variable);
             const auto upper =
                 SymEngine::parse(to_backend_syntax(integral.root.children[1]));
             const auto lower =
                 SymEngine::parse(to_backend_syntax(integral.root.children[0]));
-            const auto integrated = SymEngine::parse(to_backend_syntax(
-                parse_with_default_limits(integral.antiderivative).root
-            ));
-            primitive = SymEngine::sub(
+            const auto integrated_ast =
+                parse_with_default_limits(integral.antiderivative);
+            if (!integrated_ast.ok) {
+                return failure(
+                    TEXSOLVE_STATUS_NO_ANALYTIC_SOLUTION,
+                    TEXSOLVE_DIAGNOSTIC_BACKEND_CAPABILITY,
+                    "definite integral antiderivative could not be normalized",
+                    "symengine"
+                );
+            }
+            const auto integrated =
+                SymEngine::parse(to_backend_syntax(integrated_ast.root));
+            const auto primitive = SymEngine::sub(
                 integrated->subs({
                     {symbol, upper}
             }),
                 integrated->subs({{symbol, lower}})
             );
             const bool non_finite =
-                (SymEngine::is_a<SymEngine::Infty>(*primitive) ||
-                 SymEngine::is_a<SymEngine::NaN>(*primitive)) ||
-                SymEngine::str(*primitive).find("zoo") != std::string::npos;
+                SymEngine::is_a<SymEngine::Infty>(*primitive) ||
+                SymEngine::is_a<SymEngine::NaN>(*primitive);
             if (non_finite) {
                 return failure(
                     TEXSOLVE_STATUS_NOT_CONVERGED,
@@ -203,16 +252,22 @@ namespace texsolve::evaluator {
                                           ? "x"
                                           : root.text.substr(separator + 1);
         const std::string variable = variables.substr(0, variables.find(','));
-        const Node & body = root.children.back();
+        const Node working_root = substitute_integral_bindings(
+            root,
+            config.bindings,
+            split_variables(variables)
+        );
+        const Node & body = working_root.children.back();
         auto antiderivative = integrate_simple(body, variable);
-        if (!antiderivative && root.children.size() == 3) {
+        if (!antiderivative && working_root.children.size() == 3) {
             return numeric_integral(
-                root,
+                working_root,
                 config.bindings,
                 config.integration_backend == TEXSOLVE_INTEGRATION_AUTO
                     ? TEXSOLVE_INTEGRATION_GSL
                     : config.integration_backend,
-                config.precision
+                config.precision,
+                config.deadline
             );
         }
         if (!antiderivative) {
@@ -223,8 +278,13 @@ namespace texsolve::evaluator {
                 "symengine"
             );
         }
-        const IntegralRequest
-            integral{root, variables, variable, *antiderivative, config};
+        const IntegralRequest integral{
+            working_root,
+            variables,
+            variable,
+            *antiderivative,
+            config
+        };
         if (variables.find(',') != std::string::npos) {
             return evaluate_multiple_integral(integral);
         }

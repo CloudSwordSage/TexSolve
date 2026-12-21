@@ -2,7 +2,7 @@
 
 ## 1. 兼容性与头文件
 
-公开头在源码树中位于 `include/common/texsolve.h`，安装后重定位为 `include/texsolve/texsolve.h`，可被 C11 和 C++20 编译器包含。项目版本为 `1.0.0`，`TEXSOLVE_ABI_VERSION` 为 `1`。共享库和静态库使用同一头；静态链接方定义 `TEXSOLVE_STATIC`，构建 DLL 时定义 `TEXSOLVE_BUILDING_DLL`。
+公开头在源码树中位于 `include/common/texsolve.h`，安装后重定位为 `include/texsolve/texsolve.h`，可被 C11 和 C++20 编译器包含。项目版本为 `1.1.0`，`TEXSOLVE_ABI_VERSION` 为 `1`。共享库和静态库使用同一头；静态链接方定义 `TEXSOLVE_STATIC`，构建 DLL 时定义 `TEXSOLVE_BUILDING_DLL`。
 
 所有公开函数使用 `TEXSOLVE_API` 和 `TEXSOLVE_CALL`。Windows x64 UCRT64 下调用约定为默认 C 调用约定，符号位于 `extern "C"`。ABI 不公开 STL、异常、第三方类型、`bool` 或编译器相关枚举大小。
 
@@ -123,6 +123,9 @@ configure/request 中超过硬上限的非零值立即失败。合法配置生�
 | `size_t texsolve_result_diagnostic_count(const texsolve_result *result)` | 非空 result | 返回诊断数量 | 空指针返回 0 |
 | `texsolve_status texsolve_result_diagnostic(const texsolve_result *result, size_t index, texsolve_diagnostic *out)` | 有效 result/index/out | 复制固定布局诊断；其中 message view 借用 result | 参数或 ABI 错误 |
 | `const texsolve_result *texsolve_result_metadata(const texsolve_result *result)` | 非空 result | 返回借用的 `METADATA` 节点；无 metadata 时返回 NULL；不计入 child_count | 空指针返回 NULL |
+| `void texsolve_initialize_process_locale(void)` | 无 | 可执行程序在启动时调用，按环境变量设置进程 locale；库初始化本身不修改宿主进程 locale 或环境变量 | 无 |
+| `texsolve_status texsolve_translate_message(texsolve_string_view message_id, char *buffer, size_t buffer_capacity, size_t *required_size)` | 消息 id 与可选调用方缓冲区 | 写入 UTF-8 译文（含结尾 NUL）；`buffer_capacity` 为字节容量（含 NUL），`required_size` 返回不含 NUL 的字节数；缓冲区不足返回 `RESOURCE_LIMIT` 且仍写入所需大小 | 参数或内部错误 |
+| `texsolve_status texsolve_debug_ast(texsolve_context *ctx, const texsolve_request *request, texsolve_result **out)` | 非空 context/request/out | 按 context 与请求限额解析且不求值，将确定性的调试 AST 文本写入 `SYMBOLIC` 结果的 `exact`；由 result_destroy 释放 | ABI、参数、UTF-8、解析、限额或内部错误 |
 
 `texsolve_execute` 的函数返回值与 `texsolve_result_status(*out)` 相同。只要实现能构造诊断，数学失败也写入非空 result；只有参数错误或分配失败允许 `*out == NULL`。函数入口先把 `*out` 设为 NULL。
 
@@ -152,7 +155,7 @@ typedef struct texsolve_diagnostic {
 - 数值积分结果为名为 `value` 的标量节点；误差与精度通过 metadata 读取。
 - `OPTIMUM` 的 child 固定为 `variables`（`MAPPING`）和 `objective`（标量）；迭代、收敛和终止信息只放 metadata。
 - `TRAJECTORY` 的 child 只含 `SAMPLE`；每个 sample 的 child 固定为 `t` 与按状态声明顺序排列的具名标量。
-- 每次公开 operation 返回的顶层数值结果必须由 `texsolve_result_metadata` 返回唯一 `METADATA`；只有确实使用不同后端或精度独立计算的子结果才有自己的 metadata。普通矩阵元素、复数分量、ROOT.value 和轨迹 sample 继承最近祖先 metadata，不重复存储。metadata 不计入 `texsolve_result_child_count`，其中必含 `precision_digits`（`INTEGER`）；`precision_digits` 报告本次请求的精度，数值后端实际有效位数受 double 精度限制。存在可靠估计时含 `error_estimate`（`REAL`），否则省略。实际后端只通过 `texsolve_result_backend` 获取；子节点继承最近祖先的非空 backend accessor 值。`ROOT` metadata 另可含误差；`OPTIMUM` 另含 `iterations`（`INTEGER`）、`converged`（`BOOLEAN`）、`termination_reason`（`SYMBOLIC`）；`TRAJECTORY` 另含 `steps`（`INTEGER`）和 `termination_reason`（`SYMBOLIC`）。
+- 每次公开 operation 返回的顶层数值结果必须由 `texsolve_result_metadata` 返回唯一 `METADATA`；只有确实使用不同后端或精度独立计算的子结果才有自己的 metadata。普通矩阵元素、复数分量、ROOT.value 和轨迹 sample 继承最近祖先 metadata，不重复存储。metadata 不计入 `texsolve_result_child_count`，其中必含 `precision_digits`（`INTEGER`）；`precision_digits` 报告本次请求的精度，数值积分等受 double 有效精度限制的结果报告实际有效精度。存在可靠估计时含 `error_estimate`（`REAL`），否则省略。实际后端只通过 `texsolve_result_backend` 获取；子节点继承最近祖先的非空 backend 值。`ROOT` metadata 另可含误差；数值积分结果另含 `converged`（`BOOLEAN`）和 `termination_reason`（`SYMBOLIC`）；`OPTIMUM` 另含 `iterations`（`INTEGER`）、`converged`（`BOOLEAN`）、`termination_reason`（`SYMBOLIC`）；`TRAJECTORY` 另含 `steps`（`INTEGER`）和 `termination_reason`（`SYMBOLIC`）。
 - `termination_reason` 的精确文本只允许 `converged`、`max_iterations`、`deadline`、`resource_limit`、`numerical_failure`、`user_stop`、`backend_failure`；无法精确映射的后端状态统一为 `backend_failure`，原始后端信息仅写诊断 message。
 - 所有数值 metadata 的整数使用 `INTEGER`，布尔使用 `BOOLEAN`，状态词和定义域使用 `SYMBOLIC`；状态词的 exact text 取本节固定词，定义域的 exact text 必须是可编译的 LaTeX。新 metadata 只能追加具名子节点；调用方必须按 name 查找而非依赖位置。
 
@@ -235,4 +238,4 @@ int main(void) {
 
 ## 9. CLI 对 ABI 的使用
 
-CLI 的计算、定义、配置和定义列表只调用本规范函数；默认链接共享目标。`--debug`/`-d` 由 CLI 在调用 ABI 前访问内部解析调试入口完成，该入口不安装、不导出且不属于 ABI。静态消费测试使用同一头并定义 `TEXSOLVE_STATIC`。
+CLI 的计算、定义、配置和定义列表只调用本规范函数；默认链接共享目标。`--debug`/`-d` 通过 `texsolve_debug_ast` 使用同一请求限额与 UTF-8 校验获取调试 AST，不包含内部解析器头。静态消费测试使用同一头并定义 `TEXSOLVE_STATIC`。

@@ -1,6 +1,7 @@
 #include "texsolve/evaluator/rational.hpp"
 #include "texsolve/evaluator/common.hpp"
-#include "texsolve/core/limits.hpp"
+#include "texsolve/model/limits.hpp"
+#include "texsolve/parser/api.hpp"
 #include <optional>
 #include <string>
 #include <string_view>
@@ -192,7 +193,8 @@ namespace texsolve::evaluator {
             if (auto reduced =
                     cancel_polynomial_ratio(numerator, denominator, generator))
                 return *reduced;
-        } catch (...) {
+        } catch (const std::exception &) {
+            return expression;
         }
         return expression;
     }
@@ -237,11 +239,7 @@ namespace texsolve::evaluator {
     }
 
     ParseOutput parse_with_default_limits(std::string_view input) {
-        return parse_for_debug(
-            input,
-            kDefaultMaxNestingDepth,
-            kDefaultMaxAstNodes
-        );
+        return parse(input, kDefaultMaxNestingDepth, kDefaultMaxAstNodes);
     }
 
     std::optional<std::string> normalize_latex_expression(

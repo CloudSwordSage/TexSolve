@@ -866,6 +866,14 @@ tool loading. Tool arguments are validated before they reach the C ABI.
     }
 
     std::optional<std::string> McpServer::handle_line(std::string_view line) {
+        if (line.size() > options_.max_message_bytes) {
+            return dump_json(make_error_response(
+                Json(nullptr),
+                -32600,
+                "Invalid Request: message exceeds the " +
+                    std::to_string(options_.max_message_bytes) + "-byte limit"
+            ));
+        }
         if (line.find_first_not_of(" \t\r\n") == std::string_view::npos)
             return std::nullopt;
 

@@ -12,13 +12,18 @@ namespace texsolve::evaluator {
         const Node & root,
         const EvaluationConfig & config
     ) {
-        if (contains_fold(root) || contains_factorial(root)) {
-            return evaluate_fold(root, config, "symengine");
-        }
-        if (root.kind == NodeKind::Integral)
-            return evaluate_integral(root, config);
         if (root.kind == NodeKind::Limit)
             return evaluate_limit(root, config);
+        if (root.kind == NodeKind::Integral)
+            return evaluate_integral(root, config);
+        if (root.kind == NodeKind::Derivative && root.children.size() != 1) {
+            return failure(
+                TEXSOLVE_STATUS_SEMANTIC_ERROR,
+                TEXSOLVE_DIAGNOSTIC_INCOMPLETE_PROBLEM,
+                "derivative requires an expression",
+                "symengine"
+            );
+        }
         return evaluate_scalar_expression(root, config);
     }
 

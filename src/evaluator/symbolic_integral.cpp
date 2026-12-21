@@ -1,5 +1,7 @@
 #include "texsolve/evaluator/symbolic_integral.hpp"
 #include "texsolve/evaluator/common.hpp"
+#include <algorithm>
+#include <charconv>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -9,6 +11,95 @@
 namespace texsolve::evaluator {
 
     namespace {
+        std::string node_latex(const Node & node) {
+            try {
+                if (node.kind == NodeKind::Call && node.text == "factorial" &&
+                    node.children.size() == 1 &&
+                    node.children.front().kind == NodeKind::Integer) {
+                    const std::string & digits = node.children.front().text;
+                    unsigned long value = 0;
+                    const auto [end, error] = std::from_chars(
+                        digits.data(),
+                        digits.data() + digits.size(),
+                        value
+                    );
+                    if (error == std::errc{} &&
+                        end == digits.data() + digits.size() && value <= 20) {
+                        return strip_latex_spaces(
+                            symengine_latex(*SymEngine::factorial(value))
+                        );
+                    }
+                }
+                std::string result =
+                    symengine_latex(*SymEngine::parse(to_backend_syntax(node)));
+                return strip_latex_spaces(std::move(result));
+            } catch (const std::exception &) {
+                return to_backend_syntax(node);
+            }
+        }
+
+        bool contains_variable_named(
+            const Node & node,
+            std::string_view variable
+        ) {
+            if (node.kind == NodeKind::Symbol &&
+                symbol_name(node.text) == variable)
+                return true;
+            return std::any_of(
+                node.children.begin(),
+                node.children.end(),
+                [&](const auto & child) {
+                    return contains_variable_named(child, variable);
+                }
+            );
+        }
+
+        bool is_one_literal(const Node & node) {
+            if (node.kind == NodeKind::Integer)
+                return node.text == "1";
+            return node.kind == NodeKind::Real && node.text == "1";
+        }
+
+        bool is_x_squared_plus_one(
+            const Node & node,
+            const std::string & variable
+        ) {
+            if (node.kind != NodeKind::Binary || node.text != "+" ||
+                node.children.size() != 2)
+                return false;
+            const auto is_variable_square = [&](const Node & candidate) {
+                return candidate.kind == NodeKind::Binary &&
+                       candidate.text == "^" &&
+                       candidate.children.size() == 2 &&
+                       candidate.children[0].kind == NodeKind::Symbol &&
+                       symbol_name(candidate.children[0].text) == variable &&
+                       candidate.children[1].kind == NodeKind::Integer &&
+                       candidate.children[1].text == "2";
+            };
+            const bool first = is_variable_square(node.children[0]) &&
+                               is_one_literal(node.children[1]);
+            const bool second = is_variable_square(node.children[1]) &&
+                                is_one_literal(node.children[0]);
+            return first || second;
+        }
+
+        bool is_exponential_of_variable(
+            const Node & node,
+            const std::string & variable
+        ) {
+            if (node.kind == NodeKind::Call && node.text == "exp" &&
+                node.children.size() == 1) {
+                return node.children[0].kind == NodeKind::Symbol &&
+                       symbol_name(node.children[0].text) == variable;
+            }
+            return node.kind == NodeKind::Binary && node.text == "^" &&
+                   node.children.size() == 2 &&
+                   node.children[0].kind == NodeKind::Symbol &&
+                   node.children[0].text == "e" &&
+                   node.children[1].kind == NodeKind::Symbol &&
+                   symbol_name(node.children[1].text) == variable;
+        }
+
         bool is_negative_even_root(const Node & node) {
             return node.kind == NodeKind::Call &&
                    node.text.starts_with(kSqrtPrefix) &&
@@ -204,8 +295,9 @@ namespace texsolve::evaluator {
                 return variable + "\\cdot\\ln{" + variable + "}-" + variable;
             if (node.text == "log") {
                 std::string base = "10";
-                if (node.children.size() == 2 &&
-                    !contains_variable_named(node.children[1], variable)) {
+                if (node.children.size() == 2) {
+                    if (contains_variable_named(node.children[1], variable))
+                        return std::nullopt;
                     base = node_latex(node.children[1]);
                 }
                 return "\\frac{" + variable + "\\cdot\\ln{" + variable + "}-" +

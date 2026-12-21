@@ -1,9 +1,12 @@
 #include "texsolve/core/execution.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <exception>
 #include <memory>
+#include <new>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -14,6 +17,7 @@
 #include "texsolve/core/result.hpp"
 #include "texsolve/core/validation.hpp"
 #include "texsolve/evaluator/api.hpp"
+#include "texsolve/parser/api.hpp"
 #include "texsolve/solver/api.hpp"
 
 namespace texsolve::core {
@@ -25,18 +29,18 @@ namespace texsolve::core {
             texsolve_result ** out
         ) {
             texsolve::SolveRequest solve_request{
-                exec.parsed.root,
-                operation,
-                exec.bindings.bindings,
-                exec.effective.max_iterations,
-                exec.deadline.remaining_ms(),
-                exec.effective.precision_digits,
-                exec.effective.linear_algebra_backend,
-                exec.effective.optimization_backend,
-                exec.optimization_kind,
-                exec.residuals,
-                exec.bindings.lower_bounds,
-                exec.bindings.upper_bounds
+                .root = exec.parsed.root,
+                .operation = operation,
+                .bindings = exec.bindings.bindings,
+                .max_iterations = exec.effective.max_iterations,
+                .deadline_ms = exec.deadline.remaining_ms(),
+                .precision_digits = exec.effective.precision_digits,
+                .linear_algebra_backend = exec.effective.linear_algebra_backend,
+                .optimization_backend = exec.effective.optimization_backend,
+                .optimization_kind = exec.optimization_kind,
+                .residuals = exec.residuals,
+                .lower_bounds = exec.bindings.lower_bounds,
+                .upper_bounds = exec.bindings.upper_bounds
             };
             auto solved = texsolve::solve_problem(solve_request);
             if (exec.deadline.exceeded()) {
@@ -48,10 +52,19 @@ namespace texsolve::core {
                 );
             }
             if (solved.status != TEXSOLVE_STATUS_OK) {
-                texsolve::ParseOutput error;
-                error.message = solved.message;
-                error.diagnostic_code = solved.diagnostic_code;
-                *out = make_error(solved.status, error).release();
+                const std::size_t input_size = exec.latex.size();
+                const std::size_t begin =
+                    std::min(exec.parsed.root.begin, input_size);
+                const std::size_t end =
+                    std::min(std::max(exec.parsed.root.end, begin), input_size);
+                *out = make_diagnostic_error(
+                           solved.status,
+                           solved.diagnostic_code,
+                           solved.message,
+                           begin,
+                           end
+                )
+                           .release();
                 return solved.status;
             }
             auto converted = from_solver(solved.root);
@@ -82,6 +95,18 @@ namespace texsolve::core {
                     TEXSOLVE_RESULT_SYMBOLIC,
                     "domain",
                     evaluated.domain
+                ));
+            }
+            if (!evaluated.termination_reason.empty()) {
+                result.metadata->children.push_back(make_node(
+                    TEXSOLVE_RESULT_BOOLEAN,
+                    "converged",
+                    evaluated.converged ? "true" : "false"
+                ));
+                result.metadata->children.push_back(make_node(
+                    TEXSOLVE_RESULT_SYMBOLIC,
+                    "termination_reason",
+                    evaluated.termination_reason
                 ));
             }
         }
@@ -119,14 +144,14 @@ namespace texsolve::core {
             texsolve_result ** out
         ) {
             texsolve::EvaluateRequest evaluate_request{
-                exec.parsed.root,
-                operation,
-                exec.effective.symbolic_backend,
-                exec.bindings.bindings,
-                exec.effective.precision_digits,
-                exec.effective.max_iterations,
-                exec.deadline.remaining_ms(),
-                exec.effective.integration_backend
+                .root = exec.parsed.root,
+                .operation = operation,
+                .symbolic_backend = exec.effective.symbolic_backend,
+                .bindings = exec.bindings.bindings,
+                .precision_digits = exec.effective.precision_digits,
+                .max_iterations = exec.effective.max_iterations,
+                .deadline_ms = exec.deadline.remaining_ms(),
+                .integration_backend = exec.effective.integration_backend
             };
             auto evaluated = texsolve::evaluate(evaluate_request);
             if (exec.deadline.exceeded()) {
@@ -138,11 +163,20 @@ namespace texsolve::core {
                 );
             }
             if (evaluated.status != TEXSOLVE_STATUS_OK) {
-                texsolve::ParseOutput error;
-                error.message = evaluated.message;
-                error.diagnostic_code = evaluated.diagnostic_code;
-                *out = make_error(evaluated.status, error).release();
-                (*out)->backend = evaluated.backend;
+                const std::size_t input_size = exec.latex.size();
+                const std::size_t begin =
+                    std::min(exec.parsed.root.begin, input_size);
+                const std::size_t end =
+                    std::min(std::max(exec.parsed.root.end, begin), input_size);
+                *out = make_diagnostic_error(
+                           evaluated.status,
+                           evaluated.diagnostic_code,
+                           evaluated.message,
+                           begin,
+                           end,
+                           evaluated.backend
+                )
+                           .release();
                 return evaluated.status;
             }
             apply_evaluation_result(exec, evaluated, result);
@@ -253,7 +287,7 @@ namespace texsolve::core {
                 exec.parsed.root.kind = texsolve::NodeKind::Optimization;
                 exec.parsed.root.text = "min";
             } else {
-                exec.parsed = texsolve::parse_for_debug(
+                exec.parsed = texsolve::parse(
                     exec.latex,
                     exec.effective.max_nesting_depth,
                     exec.effective.max_ast_nodes
@@ -316,8 +350,93 @@ namespace texsolve::core {
                 }
             );
             return parse_request_input(exec, out);
+        } catch (const std::bad_alloc &) {
+            return fail_result(
+                out,
+                TEXSOLVE_STATUS_RESOURCE_LIMIT,
+                TEXSOLVE_DIAGNOSTIC_ITERATION_LIMIT,
+                "request ran out of memory"
+            );
+        } catch (const std::exception & error) {
+            return fail_result(
+                out,
+                TEXSOLVE_STATUS_INTERNAL_ERROR,
+                TEXSOLVE_DIAGNOSTIC_INTERNAL_EXCEPTION,
+                std::string("internal exception: ") + error.what()
+            );
         } catch (...) {
-            return TEXSOLVE_STATUS_INTERNAL_ERROR;
+            return fail_result(
+                out,
+                TEXSOLVE_STATUS_INTERNAL_ERROR,
+                TEXSOLVE_DIAGNOSTIC_INTERNAL_EXCEPTION,
+                "internal exception"
+            );
+        }
+    }
+
+    texsolve_status debug_ast(
+        texsolve_context & context,
+        const texsolve_request & request,
+        texsolve_result ** out
+    ) {
+        if (const auto status = validate_request(request);
+            status != TEXSOLVE_STATUS_OK) {
+            return status;
+        }
+        if (const auto status = check_request_limits(request, out);
+            status != TEXSOLVE_STATUS_OK) {
+            return status;
+        }
+        const Config effective = effective_config(context, request);
+        if (request.latex.size > effective.max_input_bytes) {
+            return fail_result(
+                out,
+                TEXSOLVE_STATUS_RESOURCE_LIMIT,
+                TEXSOLVE_DIAGNOSTIC_INPUT_LIMIT,
+                "input byte limit exceeded"
+            );
+        }
+        try {
+            const std::string_view latex(
+                request.latex.data == nullptr ? "" : request.latex.data,
+                request.latex.size
+            );
+            auto parsed = texsolve::parse_for_debug(
+                latex,
+                effective.max_nesting_depth,
+                effective.max_ast_nodes
+            );
+            if (!parsed.ok) {
+                const auto status =
+                    status_from_parse_error(parsed.diagnostic_code);
+                *out = make_error(status, parsed).release();
+                return status;
+            }
+            auto result =
+                make_node(TEXSOLVE_RESULT_SYMBOLIC, {}, std::move(parsed.ast));
+            *out = result.release();
+            return TEXSOLVE_STATUS_OK;
+        } catch (const std::bad_alloc &) {
+            return fail_result(
+                out,
+                TEXSOLVE_STATUS_RESOURCE_LIMIT,
+                TEXSOLVE_DIAGNOSTIC_ITERATION_LIMIT,
+                "debug AST request ran out of memory"
+            );
+        } catch (const std::exception & error) {
+            return fail_result(
+                out,
+                TEXSOLVE_STATUS_INTERNAL_ERROR,
+                TEXSOLVE_DIAGNOSTIC_INTERNAL_EXCEPTION,
+                std::string("debug AST request failed: ") + error.what()
+            );
+        } catch (...) {
+            return fail_result(
+                out,
+                TEXSOLVE_STATUS_INTERNAL_ERROR,
+                TEXSOLVE_DIAGNOSTIC_INTERNAL_EXCEPTION,
+                "debug AST request failed"
+            );
         }
     }
 

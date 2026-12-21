@@ -19,8 +19,10 @@
 | `cli_tests` | 参数/stdin/文件/REPL、帮助/版本、长短选项、退出码、`--debug`/`-d` stderr | REQ-011 |
 | `mcp_protocol_tests` | MCP 初始化与版本协商、工具与 JSON Schema、resources、prompts、Context 隔离、连续请求、stdio 帧、错误与 EOF | REQ-010、REQ-011 |
 | `mcp_dependency_check` | MCP EXE 的动态库依赖检查 | REQ-012、REQ-014 |
+| `mcp_export_check` | 静态 MCP EXE 不得导出 TexSolve C ABI 符号 | REQ-012、REQ-014 |
+| `repl_line_editor_tests` | 行编辑器历史导航、编辑状态与代理对处理 | REQ-011 |
 | `limit_tests` | 输入、深度、节点、迭代、截止和精度上限 | REQ-013 |
-| `build_consumers` | build-tree/install-tree 静态与动态消费 | REQ-012、REQ-014 |
+| `build_consumers` | 安装树静态与动态消费者及 i18n 检查 | REQ-012、REQ-014 |
 
 ## 3. 关键场景
 

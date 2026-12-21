@@ -4,6 +4,7 @@
 #include <string>
 #include <string_view>
 #include <cmath>
+#include <utility>
 
 #include "common/texsolve.h"
 
@@ -130,7 +131,7 @@ namespace {
                 "precision_digits"
             );
             BOOST_TEST(
-                text(texsolve_result_exact_latex(reported_precision)) == "10000"
+                text(texsolve_result_exact_latex(reported_precision)) == "12"
             );
             texsolve_result_destroy(integral);
         }
@@ -707,5 +708,218 @@ BOOST_AUTO_TEST_CASE(explicit_operation_rejects_incompatible_top_level_syntax) {
         TEXSOLVE_STATUS_OPERATION_MISMATCH
     );
     texsolve_result_destroy(result);
+    texsolve_context_destroy(context);
+}
+
+BOOST_AUTO_TEST_CASE(audit_regressions_are_fixed) {
+    texsolve_context * context = nullptr;
+    BOOST_REQUIRE_EQUAL(texsolve_context_create(&context), TEXSOLVE_STATUS_OK);
+
+    auto make_request = [](std::string_view latex) {
+        texsolve_request request{};
+        request.struct_size = sizeof(request);
+        request.abi_version = TEXSOLVE_ABI_VERSION;
+        request.latex = {latex.data(), latex.size()};
+        return request;
+    };
+    auto status_with = [&](std::string_view latex,
+                           int32_t symbolic_backend = TEXSOLVE_SYMBOLIC_AUTO,
+                           int32_t linear_backend =
+                               TEXSOLVE_LINEAR_ALGEBRA_AUTO) {
+        auto request = make_request(latex);
+        request.symbolic_backend = symbolic_backend;
+        request.linear_algebra_backend = linear_backend;
+        texsolve_result * result = nullptr;
+        const auto status = texsolve_execute(context, &request, &result);
+        texsolve_result_destroy(result);
+        return status;
+    };
+    auto diagnostic_code_of =
+        [&](std::string_view latex) -> std::pair<texsolve_status, int32_t> {
+        auto request = make_request(latex);
+        texsolve_result * result = nullptr;
+        auto status = texsolve_execute(context, &request, &result);
+        texsolve_diagnostic diagnostic{};
+        diagnostic.struct_size = sizeof(diagnostic);
+        if (result != nullptr &&
+            texsolve_result_diagnostic(result, 0, &diagnostic) ==
+                TEXSOLVE_STATUS_OK) {
+            texsolve_result_destroy(result);
+            return {status, diagnostic.code};
+        }
+        texsolve_result_destroy(result);
+        return {status, static_cast<int32_t>(TEXSOLVE_DIAGNOSTIC_NONE)};
+    };
+
+    {
+        const std::string input = R"(\frac{dy}{dx})";
+        auto request = make_request(input);
+        texsolve_result * result = nullptr;
+        const auto status = texsolve_execute(context, &request, &result);
+        BOOST_TEST(status == TEXSOLVE_STATUS_SEMANTIC_ERROR);
+        BOOST_REQUIRE(result != nullptr);
+        BOOST_REQUIRE(texsolve_result_diagnostic_count(result) == 1u);
+        texsolve_diagnostic diagnostic{};
+        diagnostic.struct_size = sizeof(diagnostic);
+        BOOST_REQUIRE_EQUAL(
+            texsolve_result_diagnostic(result, 0, &diagnostic),
+            TEXSOLVE_STATUS_OK
+        );
+        BOOST_TEST(diagnostic.begin_byte < diagnostic.end_byte);
+        BOOST_TEST(diagnostic.end_byte <= input.size());
+        texsolve_result_destroy(result);
+    }
+
+    auto * fraction_d = execute(context, R"(\frac{d}{2})");
+    BOOST_TEST(texsolve_result_kind(fraction_d) == TEXSOLVE_RESULT_SYMBOLIC);
+    texsolve_result_destroy(fraction_d);
+    auto * fraction_dx = execute(context, R"(\frac{dx}{2})");
+    BOOST_TEST(texsolve_result_kind(fraction_dx) == TEXSOLVE_RESULT_SYMBOLIC);
+    texsolve_result_destroy(fraction_dx);
+
+    BOOST_TEST(
+        status_with(R"(\frac{d^999999999999999999999}{dx}{x})") !=
+        TEXSOLVE_STATUS_OK
+    );
+
+    {
+        const std::string nested_abs =
+            R"(\left|\left|\left|x\right|\right|\right|)";
+        auto request = make_request(nested_abs);
+        request.max_nesting_depth = 2;
+        texsolve_result * result = nullptr;
+        BOOST_TEST(
+            texsolve_execute(context, &request, &result) ==
+            TEXSOLVE_STATUS_RESOURCE_LIMIT
+        );
+        texsolve_result_destroy(result);
+
+        const std::string nested_call = "f(f(f(x)))";
+        request = make_request(nested_call);
+        request.max_nesting_depth = 2;
+        result = nullptr;
+        BOOST_TEST(
+            texsolve_execute(context, &request, &result) ==
+            TEXSOLVE_STATUS_RESOURCE_LIMIT
+        );
+        texsolve_result_destroy(result);
+
+        const std::string nested_matrix =
+            R"(\begin{pmatrix}\begin{pmatrix}1\end{pmatrix}\end{pmatrix})";
+        request = make_request(nested_matrix);
+        request.max_nesting_depth = 1;
+        result = nullptr;
+        BOOST_TEST(
+            texsolve_execute(context, &request, &result) ==
+            TEXSOLVE_STATUS_RESOURCE_LIMIT
+        );
+        texsolve_result_destroy(result);
+    }
+
+    {
+        const std::string integral = R"(\int_{0}^{1} e^{x^2}\,dx)";
+        auto request = make_request(integral);
+        request.symbolic_backend = TEXSOLVE_SYMBOLIC_GINAC;
+        texsolve_result * result = nullptr;
+        BOOST_TEST(
+            texsolve_execute(context, &request, &result) ==
+            TEXSOLVE_STATUS_BACKEND_UNSUPPORTED
+        );
+        BOOST_REQUIRE(result != nullptr);
+        BOOST_TEST(text(texsolve_result_backend(result)) == "ginac");
+        texsolve_result_destroy(result);
+    }
+
+    auto * derivative_fold =
+        execute(context, R"(\frac{d}{dx}{\sum_{k=1}^{2}x^k})");
+    const auto derivative_fold_exact =
+        text(texsolve_result_exact_latex(derivative_fold));
+    BOOST_TEST(derivative_fold_exact.find("x") != std::string::npos);
+    BOOST_TEST(derivative_fold_exact.find("2") != std::string::npos);
+    texsolve_result_destroy(derivative_fold);
+
+    auto * integral_factorial = execute(
+        context,
+        R"(\int_{0}^{1} 3!\,dx)",
+        TEXSOLVE_OPERATION_INTEGRATE
+    );
+    BOOST_TEST(text(texsolve_result_exact_latex(integral_factorial)) == "6");
+    texsolve_result_destroy(integral_factorial);
+
+    const auto limit_fold =
+        diagnostic_code_of(R"(\lim_{x\to 0}\sum_{k=1}^{2}x^k)");
+    BOOST_TEST(limit_fold.first == TEXSOLVE_STATUS_NO_ANALYTIC_SOLUTION);
+
+    {
+        const std::string name = "a";
+        const std::string value = "2";
+        texsolve_binding binding{};
+        binding.struct_size = sizeof(binding);
+        binding.name = {name.data(), name.size()};
+        binding.value_latex = {value.data(), value.size()};
+
+        const std::string indefinite = R"(\int a*x\,dx)";
+        auto request = make_request(indefinite);
+        request.bindings = &binding;
+        request.binding_count = 1;
+        request.binding_stride = sizeof(binding);
+        texsolve_result * result = nullptr;
+        BOOST_REQUIRE_EQUAL(
+            texsolve_execute(context, &request, &result),
+            TEXSOLVE_STATUS_OK
+        );
+        const auto exact = text(texsolve_result_exact_latex(result));
+        BOOST_TEST(exact.find("x^2") != std::string::npos);
+        BOOST_TEST(exact.find('a') == std::string::npos);
+        texsolve_result_destroy(result);
+
+        const std::string definite = R"(\int_{0}^{1} a*x\,dx)";
+        request.latex = {definite.data(), definite.size()};
+        result = nullptr;
+        BOOST_REQUIRE_EQUAL(
+            texsolve_execute(context, &request, &result),
+            TEXSOLVE_STATUS_OK
+        );
+        BOOST_TEST(text(texsolve_result_exact_latex(result)) == "1");
+        texsolve_result_destroy(result);
+    }
+
+    BOOST_TEST(
+        status_with(R"(\int \log_{x}{x}\,dx)") ==
+        TEXSOLVE_STATUS_NO_ANALYTIC_SOLUTION
+    );
+
+    auto * numeric = execute(
+        context,
+        R"(\int_{0}^{1} e^{x^2}\,dx)",
+        TEXSOLVE_OPERATION_INTEGRATE
+    );
+    const auto * metadata = texsolve_result_metadata(numeric);
+    BOOST_REQUIRE(metadata != nullptr);
+    bool found_converged = false;
+    bool found_reason = false;
+    for (std::size_t index = 0; index < texsolve_result_child_count(metadata);
+         ++index) {
+        const auto * child = texsolve_result_child(metadata, index);
+        const auto name = text(texsolve_result_name(child));
+        if (name == "converged")
+            found_converged =
+                text(texsolve_result_exact_latex(child)) == "true";
+        if (name == "termination_reason")
+            found_reason =
+                text(texsolve_result_exact_latex(child)) == "converged";
+    }
+    BOOST_TEST(found_converged);
+    BOOST_TEST(found_reason);
+    texsolve_result_destroy(numeric);
+
+    BOOST_TEST(
+        status_with(
+            R"(\operatorname{eigenvalues}\begin{pmatrix}2&0\\0&3\end{pmatrix})",
+            TEXSOLVE_SYMBOLIC_AUTO,
+            TEXSOLVE_LINEAR_ALGEBRA_ARMADILLO
+        ) == TEXSOLVE_STATUS_BACKEND_UNSUPPORTED
+    );
+
     texsolve_context_destroy(context);
 }

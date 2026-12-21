@@ -195,6 +195,42 @@ int main(void) {
         texsolve_result_destroy(result);
     }
 
+    {
+        texsolve_result * ast = NULL;
+        request = request_for("1+1", 3);
+        CHECK(
+            texsolve_debug_ast(context, &request, &ast) == TEXSOLVE_STATUS_OK
+        );
+        CHECK(ast != NULL);
+        CHECK(texsolve_result_kind(ast) == TEXSOLVE_RESULT_SYMBOLIC);
+        CHECK(texsolve_result_exact_latex(ast).size != 0);
+        texsolve_result_destroy(ast);
+        ast = NULL;
+        request.max_input_bytes = 2;
+        CHECK(
+            texsolve_debug_ast(context, &request, &ast) ==
+            TEXSOLVE_STATUS_RESOURCE_LIMIT
+        );
+        texsolve_result_destroy(ast);
+    }
+
+    {
+        const texsolve_string_view id = {"unknown command", 15};
+        size_t required = 0;
+        CHECK(
+            texsolve_translate_message(id, NULL, 0, &required) ==
+            TEXSOLVE_STATUS_RESOURCE_LIMIT
+        );
+        CHECK(required != 0 && required < 64);
+        char buffer[64];
+        CHECK(
+            texsolve_translate_message(id, buffer, sizeof(buffer), &required) ==
+            TEXSOLVE_STATUS_OK
+        );
+        CHECK(strlen(buffer) == required);
+    }
+    texsolve_initialize_process_locale();
+
     texsolve_context_destroy(context);
     texsolve_result_destroy(NULL);
     texsolve_context_destroy(NULL);

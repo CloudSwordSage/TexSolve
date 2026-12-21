@@ -14,6 +14,7 @@ namespace texsolve::solver {
     constexpr int kMaxPolynomialDegree = 64;
     constexpr double kPolynomialImaginaryTolerance = 1e-10;
     constexpr double kPolynomialSortTolerance = 1e-12;
+    constexpr double kPolynomialRootClusterTolerance = 1e-7;
 
     /** Collect free scalar symbols while respecting finite-fold index
      * scope. */
@@ -179,14 +180,30 @@ namespace texsolve::solver {
         uint32_t precision
     ) {
         SolverOutput output = make_root_set_output("eigen", precision);
+        std::vector<std::pair<std::complex<double>, long>> clusters;
         for (const auto & value : roots) {
+            const double scale =
+                std::max({1.0, std::abs(value.real()), std::abs(value.imag())});
+            const double tolerance = kPolynomialRootClusterTolerance * scale;
+            bool merged = false;
+            for (auto & [representative, multiplicity] : clusters) {
+                if (std::abs(value - representative) <= tolerance) {
+                    ++multiplicity;
+                    merged = true;
+                    break;
+                }
+            }
+            if (!merged)
+                clusters.emplace_back(value, 1);
+        }
+        for (const auto & [value, multiplicity] : clusters) {
             const double imaginary =
                 std::abs(value.imag()) < kPolynomialImaginaryTolerance
                     ? 0.0
                     : value.imag();
             output.root.children.push_back(make_root_node(
                 complex_scalar("value", value.real(), imaginary, precision),
-                1,
+                multiplicity,
                 "local"
             ));
         }

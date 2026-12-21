@@ -47,24 +47,4 @@ namespace texsolve {
             uint32_t node_count = 0;
     };
 
-    /**
-     * Parse one TexSolve LaTeX request and render its deterministic debug tree.
-     *
-     * Args:
-     *     input: UTF-8 LaTeX request without document delimiters.
-     *     max_depth: Maximum nested grouping depth.
-     *     max_nodes: Maximum AST node count.
-     * Returns:
-     *     ParseOutput containing either an immutable AST and debug text or a
-     * byte-span error.
-     */
-    ParseOutput parse_for_debug(
-        std::string_view input,
-        uint32_t max_depth,
-        uint32_t max_nodes
-    );
-
-    /** Return whether a byte string is well-formed UTF-8. */
-    bool is_valid_utf8(std::string_view input);
-
 } // namespace texsolve

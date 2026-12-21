@@ -3,7 +3,7 @@
 
 #include <string_view>
 
-#include "texsolve/core/ast.hpp"
+#include "texsolve/parser/api.hpp"
 
 BOOST_AUTO_TEST_CASE(accepts_documented_whitelist_examples) {
     constexpr std::string_view inputs[] = {
@@ -53,7 +53,9 @@ BOOST_AUTO_TEST_CASE(accepts_documented_whitelist_examples) {
         R"(\min_{x,y}{(x-1)^2+y^2})",
         R"(\min_{x}{x^2},\;x\ge 1)",
         R"(\frac{dy}{dt}=y,\;y(0)=1,\;t\in[0,1])",
-        R"(\frac{d^2y}{dt^2}=-y,\;y(0)=0,\;y'(0)=1,\;t\in[0,1])",
+        R"(\frac{d^2 y}{dt^2}=-y,\;y(0)=0,\;y'(0)=1,\;t\in[0,1])",
+        R"(\frac{d}{2})",
+        R"(\frac{dx}{2})",
         R"(\begin{bmatrix}1&0\\0&1\end{bmatrix})"
     };
     for (const auto input : inputs) {
@@ -103,6 +105,8 @@ BOOST_AUTO_TEST_CASE(rejects_documented_invalid_examples) {
         "x+y=2,",
         R"(\min_{x}{x^2},\;x)",
         R"(\frac{dy}{dt}=y)",
+        R"(\frac{dy}{dx})",
+        R"(\frac{d^999999999999999999999}{dx}{x})",
         R"(\newcommand{x}{1})",
         R"(\frac{d^2y}{dt^2}=-y,\;y(0)=0,\;t\in[0,1])",
         "x+1 trailing"
@@ -138,4 +142,29 @@ BOOST_AUTO_TEST_CASE(emits_deterministic_spans_and_honors_limits) {
                     50000
     )
                     .ok);
+}
+
+BOOST_AUTO_TEST_CASE(depth_guards_and_integer_overflow_are_safe) {
+    BOOST_TEST(!texsolve::parse_for_debug(
+                    R"(\left|\left|\left|x\right|\right|\right|)",
+                    2,
+                    50000
+    )
+                    .ok);
+    BOOST_TEST(!texsolve::parse_for_debug("f(f(f(x)))", 2, 50000).ok);
+    BOOST_TEST(
+        !texsolve::parse_for_debug(
+             R"(\begin{pmatrix}\begin{pmatrix}1\end{pmatrix}\end{pmatrix})",
+             1,
+             50000
+        )
+             .ok
+    );
+    const auto overflow = texsolve::parse_for_debug(
+        R"(\frac{d^999999999999999999999}{dx}{x})",
+        128,
+        50000
+    );
+    BOOST_TEST(!overflow.ok);
+    BOOST_TEST(overflow.diagnostic_code != TEXSOLVE_DIAGNOSTIC_AST_NODE_LIMIT);
 }

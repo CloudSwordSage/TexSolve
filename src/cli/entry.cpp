@@ -2,10 +2,9 @@
 
 #include "texsolve/cli/options.hpp"
 #include "texsolve/cli/run.hpp"
-#include "texsolve/i18n/translation.hpp"
 
 int main(int argc, char ** argv) {
-    texsolve::i18n::initialize();
+    texsolve_initialize_process_locale();
     texsolve_context * context = nullptr;
     if (texsolve_context_create(&context) != TEXSOLVE_STATUS_OK)
         return 70;

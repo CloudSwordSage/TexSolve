@@ -92,16 +92,20 @@ namespace texsolve::parser {
             return fail_node("fraction requires two groups", pos_);
         const bool derivative = numerator_text->starts_with("d") ||
                                 numerator_text->starts_with("\\partial");
-        if (derivative) {
+        const bool denominator_derivative =
+            denominator_text->starts_with("d") ||
+            denominator_text->starts_with("\\partial");
+        if (derivative && denominator_derivative) {
             const auto numerator_order = derivative_order(*numerator_text);
             const auto derivative_variables =
                 derivative_denominator_variables(*denominator_text);
             const bool partial = numerator_text->starts_with("\\partial");
-            if (partial != denominator_text->starts_with("\\partial") ||
-                !numerator_order || !derivative_variables ||
-                *numerator_order != derivative_variables->size()) {
+            const bool valid_derivative =
+                partial == denominator_text->starts_with("\\partial") &&
+                numerator_order && derivative_variables &&
+                *numerator_order == derivative_variables->size();
+            if (!valid_derivative)
                 return fail_node("derivative orders do not match", start);
-            }
             const bool ode_lhs =
                 !partial && *numerator_text != "d" &&
                 !numerator_text->ends_with(std::to_string(*numerator_order));
@@ -284,6 +288,14 @@ namespace texsolve::parser {
         consume(name == "min" ? "\\min" : "\\max");
         if (!consume("("))
             return fail_node("variadic function requires parentheses", pos_);
+        const DepthGuard depth(*this);
+        if (depth.exceeded()) {
+            return fail_node(
+                "nesting limit exceeded",
+                start,
+                TEXSOLVE_DIAGNOSTIC_NESTING_LIMIT
+            );
+        }
         std::vector<Node> arguments;
         if (consume(")"))
             return fail_node("variadic function requires arguments", pos_);
@@ -304,6 +316,14 @@ namespace texsolve::parser {
     std::optional<Node> Parser::parse_call(Node callee) {
         const std::size_t start = callee.begin;
         consume("(");
+        const DepthGuard depth(*this);
+        if (depth.exceeded()) {
+            return fail_node(
+                "nesting limit exceeded",
+                start,
+                TEXSOLVE_DIAGNOSTIC_NESTING_LIMIT
+            );
+        }
         std::vector<Node> arguments;
         if (consume(")"))
             return fail_node("empty calls are not allowed", pos_);
@@ -395,6 +415,14 @@ namespace texsolve::parser {
     std::optional<Node> Parser::parse_matrix() {
         const std::size_t start = pos_;
         consume("\\begin{");
+        const DepthGuard depth(*this);
+        if (depth.exceeded()) {
+            return fail_node(
+                "nesting limit exceeded",
+                start,
+                TEXSOLVE_DIAGNOSTIC_NESTING_LIMIT
+            );
+        }
         const std::size_t env_start = pos_;
         while (pos_ < input_.size() &&
                std::isalpha(static_cast<unsigned char>(input_[pos_])))

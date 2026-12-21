@@ -1,6 +1,6 @@
 #pragma once
 
-#include "texsolve/core/ast.hpp"
+#include "texsolve/model/ast.hpp"
 
 #include <cstdint>
 #include <map>

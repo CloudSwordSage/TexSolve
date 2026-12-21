@@ -182,6 +182,7 @@ int main(int argc, char ** argv) {
     _setmode(_fileno(stdin), _O_BINARY);
     _setmode(_fileno(stdout), _O_BINARY);
 #endif
+    texsolve_initialize_process_locale();
 
     const int argument_status = handle_arguments(argc, argv);
     if (argument_status >= 0)

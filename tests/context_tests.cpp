@@ -258,3 +258,43 @@ BOOST_AUTO_TEST_CASE(user_function_expansion_honors_request_limits) {
     texsolve_result_destroy(result);
     texsolve_context_destroy(context);
 }
+
+BOOST_AUTO_TEST_CASE(stored_variable_reparse_failure_is_reported) {
+    texsolve_context * context = nullptr;
+    BOOST_REQUIRE_EQUAL(texsolve_context_create(&context), TEXSOLVE_STATUS_OK);
+    auto definition = request_for("x:=((((1))))");
+    texsolve_result * result = nullptr;
+    BOOST_REQUIRE_EQUAL(
+        texsolve_execute(context, &definition, &result),
+        TEXSOLVE_STATUS_OK
+    );
+    texsolve_result_destroy(result);
+    result = nullptr;
+
+    texsolve_context_options options{};
+    options.struct_size = sizeof(options);
+    options.abi_version = TEXSOLVE_ABI_VERSION;
+    options.max_nesting_depth = 1;
+    BOOST_REQUIRE_EQUAL(
+        texsolve_context_configure(context, &options),
+        TEXSOLVE_STATUS_OK
+    );
+
+    auto evaluation = request_for("x+1");
+    BOOST_TEST(
+        texsolve_execute(context, &evaluation, &result) ==
+        TEXSOLVE_STATUS_RESOURCE_LIMIT
+    );
+    BOOST_REQUIRE(result != nullptr);
+    BOOST_REQUIRE(texsolve_result_diagnostic_count(result) == 1u);
+    texsolve_diagnostic diagnostic{};
+    diagnostic.struct_size = sizeof(diagnostic);
+    BOOST_REQUIRE_EQUAL(
+        texsolve_result_diagnostic(result, 0, &diagnostic),
+        TEXSOLVE_STATUS_OK
+    );
+    BOOST_TEST(diagnostic.code == TEXSOLVE_DIAGNOSTIC_NESTING_LIMIT);
+    BOOST_TEST(diagnostic.end_byte <= evaluation.latex.size);
+    texsolve_result_destroy(result);
+    texsolve_context_destroy(context);
+}

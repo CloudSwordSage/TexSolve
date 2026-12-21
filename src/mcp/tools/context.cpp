@@ -1,5 +1,6 @@
 #include "texsolve/mcp/tools/context.hpp"
 
+#include <cctype>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -151,7 +152,23 @@ namespace texsolve::mcp::tools {
             if (!is_required && arguments.find("context_id") == nullptr)
                 return true;
             ArgumentReader reader(arguments, error);
-            return reader.read_string("context_id", is_required, context_id);
+            if (!reader.read_string("context_id", is_required, context_id))
+                return false;
+            if (context_id.empty() || context_id.size() > 64) {
+                error = "invalid context_id; expected 1-64 characters from "
+                        "[A-Za-z0-9_-]";
+                return false;
+            }
+            for (const char character : context_id) {
+                const auto byte = static_cast<unsigned char>(character);
+                if (std::isalnum(byte) == 0 && character != '-' &&
+                    character != '_') {
+                    error = "invalid context_id; expected 1-64 characters from "
+                            "[A-Za-z0-9_-]";
+                    return false;
+                }
+            }
+            return true;
         }
 
         bool parse_context_request(
@@ -268,31 +285,38 @@ namespace texsolve::mcp::tools {
             const ContextStore::Lookup & lookup,
             const std::string & context_id
         ) {
-            texsolve_result * snapshot = nullptr;
+            texsolve_result * raw_snapshot = nullptr;
             const texsolve_status status =
-                texsolve_context_snapshot(lookup.context, &snapshot);
-            if (status != TEXSOLVE_STATUS_OK || snapshot == nullptr) {
-                texsolve_result_destroy(snapshot);
+                texsolve_context_snapshot(lookup.context, &raw_snapshot);
+            ResultHandle snapshot(raw_snapshot);
+            if (status != TEXSOLVE_STATUS_OK || !snapshot) {
                 return tool_error(
                     std::string("failed to snapshot context with status ") +
-                    std::string(status_name(status))
+                        std::string(status_name(status)),
+                    snapshot.get()
                 );
             }
             NodeBudget budget;
-            Json node = node_to_json(snapshot, make_root_node_context(budget));
-            std::string text;
+            Json node =
+                node_to_json(snapshot.get(), make_root_node_context(budget));
             bool truncated = false;
-            render_result(snapshot, 0, text, truncated);
-            const std::string details = diagnostics_text(snapshot);
-            texsolve_result_destroy(snapshot);
-            if (text.empty())
-                text = "(empty snapshot)";
-            if (!details.empty())
-                text += details;
-            ToolResult outcome = make_context_result(
-                "describe",
-                "Context " + context_id + " snapshot:\n" + text
+            std::string text;
+            append_bounded_text(
+                text,
+                "Context " + context_id + " snapshot:\n",
+                truncated
             );
+            const std::size_t prefix_size = text.size();
+            render_result(snapshot.get(), 0, text, truncated);
+            if (text.size() == prefix_size && !truncated)
+                append_bounded_text(text, "(empty snapshot)\n", truncated);
+            const std::string details = diagnostics_text(snapshot.get());
+            if (!details.empty()) {
+                append_bounded_text(text, "\n", truncated);
+                append_bounded_text(text, details, truncated);
+            }
+            ToolResult outcome =
+                make_context_result("describe", std::move(text));
             outcome.structured.set("contextId", context_id);
             outcome.structured.set("result", std::move(node));
             return outcome;

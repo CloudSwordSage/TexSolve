@@ -368,45 +368,6 @@ namespace texsolve::evaluator {
         return std::nullopt;
     }
 
-    Evaluation evaluate_fold(
-        const Node & root,
-        const EvaluationConfig & config,
-        std::string backend
-    ) {
-        uint64_t iterations = 0;
-        Evaluation error;
-        const std::map<std::string, RCP<const Basic>> no_locals;
-        const ScalarContext context{
-            config.bindings,
-            &no_locals,
-            config.max_iterations,
-            iterations,
-            config.deadline,
-            error
-        };
-        auto accumulator = scalar_expression(root, context);
-        if (!accumulator)
-            return error;
-        Evaluation result;
-        assign_symengine_scalar(result, **accumulator, config.precision);
-        result.backend = std::move(backend);
-        if (root.kind == NodeKind::Fold && root.text.starts_with("product:") &&
-            root.children.size() == 3 &&
-            root.children[0].kind == NodeKind::Integer &&
-            root.children[0].text == "1" &&
-            root.children[1].kind == NodeKind::Symbol &&
-            root.children[2].kind == NodeKind::Symbol) {
-            const std::string variable =
-                root.text.substr(root.text.find(':') + 1);
-            const std::string & bound = root.children[1].text;
-            if (root.children[2].text == variable &&
-                !config.bindings.contains(bound)) {
-                result.domain = bound + " \\in \\mathbb{Z}_{>0}";
-            }
-        }
-        return result;
-    }
-
     namespace {
         bool is_integer_or_rational(const RCP<const Basic> & value) {
             return SymEngine::is_a<SymEngine::Integer>(*value) ||
@@ -477,7 +438,8 @@ namespace texsolve::evaluator {
                 }
                 return try_positive_integer_log(value, base, expression) ||
                        try_negative_integer_log(value, base, expression);
-            } catch (...) {
+            } catch (const std::exception &) {
+                return false;
             }
             return false;
         }
@@ -593,9 +555,18 @@ namespace texsolve::evaluator {
         const Node & root,
         const EvaluationConfig & config
     ) {
+        if (root.kind == NodeKind::Derivative && root.children.size() != 1) {
+            return failure(
+                TEXSOLVE_STATUS_SEMANTIC_ERROR,
+                TEXSOLVE_DIAGNOSTIC_INCOMPLETE_PROBLEM,
+                "derivative requires an expression",
+                "symengine"
+            );
+        }
         const ScalarTarget target = resolve_scalar_target(root);
         RCP<const Basic> expression;
-        if (contains_fold(*target.expression)) {
+        if (contains_fold(*target.expression) ||
+            contains_factorial(*target.expression)) {
             Evaluation error;
             auto expanded =
                 evaluation_scalar_expression(*target.expression, config, error);
@@ -615,6 +586,22 @@ namespace texsolve::evaluator {
         Evaluation result;
         assign_symengine_scalar(result, *expression, config.precision);
         result.backend = "symengine";
+        const Node & operand = *target.expression;
+        if (operand.kind == NodeKind::Fold &&
+            operand.text.starts_with("product:") &&
+            operand.children.size() == 3 &&
+            operand.children[0].kind == NodeKind::Integer &&
+            operand.children[0].text == "1" &&
+            operand.children[1].kind == NodeKind::Symbol &&
+            operand.children[2].kind == NodeKind::Symbol) {
+            const std::string variable =
+                operand.text.substr(operand.text.find(':') + 1);
+            const std::string & bound = operand.children[1].text;
+            if (operand.children[2].text == variable &&
+                !config.bindings.contains(bound)) {
+                result.domain = bound + " \\in \\mathbb{Z}_{>0}";
+            }
+        }
         return result;
     }
 

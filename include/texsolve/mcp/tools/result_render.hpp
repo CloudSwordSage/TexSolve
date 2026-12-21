@@ -34,6 +34,16 @@ namespace texsolve::mcp::tools {
     Json node_to_json(const texsolve_result * result, NodeJsonContext context);
 
     /**
+     * Append text within the shared kMaxTextBytes budget. When appending would
+     * exceed the budget, appends one truncation notice and sets truncated.
+     */
+    bool append_bounded_text(
+        std::string & out,
+        std::string_view text,
+        bool & truncated
+    );
+
+    /**
      * Append a human-readable rendering of a borrowed result tree to out.
      *
      * Stops at kMaxTextBytes, sets truncated when capped, and appends

@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "texsolve/i18n/translation.hpp"
+#include "texsolve/solver/api.hpp"
 
 namespace texsolve::core {
 
@@ -135,6 +136,29 @@ namespace texsolve::core {
         return root;
     }
 
+    namespace {
+        texsolve_result * build_error_result(
+            texsolve_status status,
+            int32_t diagnostic_code,
+            std::string message,
+            std::size_t begin_byte,
+            std::size_t end_byte,
+            std::string backend
+        ) {
+            auto result = make_node(TEXSOLVE_RESULT_NONE);
+            result->status = status;
+            result->backend = std::move(backend);
+            result->diagnostics.push_back(
+                {TEXSOLVE_SEVERITY_ERROR,
+                 diagnostic_code,
+                 begin_byte,
+                 end_byte,
+                 texsolve::i18n::translate(message)}
+            );
+            return result.release();
+        }
+    } // namespace
+
     std::unique_ptr<texsolve_result> make_error(
         texsolve_status status,
         const texsolve::ParseOutput & parsed
@@ -149,6 +173,42 @@ namespace texsolve::core {
              texsolve::i18n::translate(parsed.message)}
         );
         return result;
+    }
+
+    std::unique_ptr<texsolve_result> make_diagnostic_error(
+        texsolve_status status,
+        int32_t diagnostic_code,
+        std::string message,
+        std::size_t begin_byte,
+        std::size_t end_byte,
+        std::string backend
+    ) {
+        return std::unique_ptr<texsolve_result>(build_error_result(
+            status,
+            diagnostic_code,
+            std::move(message),
+            begin_byte,
+            end_byte,
+            std::move(backend)
+        ));
+    }
+
+    void clamp_diagnostic_spans(
+        texsolve_result & result,
+        std::size_t input_bytes
+    ) {
+        for (auto & diagnostic : result.diagnostics) {
+            if (diagnostic.begin_byte > input_bytes)
+                diagnostic.begin_byte = input_bytes;
+            if (diagnostic.end_byte < diagnostic.begin_byte)
+                diagnostic.end_byte = diagnostic.begin_byte;
+            if (diagnostic.end_byte > input_bytes)
+                diagnostic.end_byte = input_bytes;
+        }
+        for (auto & child : result.children)
+            clamp_diagnostic_spans(*child, input_bytes);
+        if (result.metadata)
+            clamp_diagnostic_spans(*result.metadata, input_bytes);
     }
 
     texsolve_status fail_result(

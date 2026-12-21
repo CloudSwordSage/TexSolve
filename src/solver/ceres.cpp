@@ -18,6 +18,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
@@ -59,29 +60,34 @@ namespace texsolve::solver {
                     double * cost,
                     double * gradient
                 ) const override {
-                    *cost = cost_at(parameters);
-                    if (gradient == nullptr)
+                    try {
+                        *cost = cost_at(parameters);
+                        if (gradient == nullptr)
+                            return true;
+                        std::vector<double> perturbed(
+                            parameters,
+                            parameters + symbols.size()
+                        );
+                        for (std::size_t index = 0; index < symbols.size();
+                             ++index) {
+                            const double step = kCeresStepTolerance *
+                                                std::max(
+                                                    kCeresStepScaleFloor,
+                                                    std::abs(parameters[index])
+                                                );
+                            perturbed[index] = parameters[index] + step;
+                            const double upper = cost_at(perturbed.data());
+                            perturbed[index] = parameters[index] - step;
+                            const double lower = cost_at(perturbed.data());
+                            perturbed[index] = parameters[index];
+                            gradient[index] =
+                                (upper - lower) /
+                                (kCentralDifferenceDivisor * step);
+                        }
                         return true;
-                    std::vector<double> perturbed(
-                        parameters,
-                        parameters + symbols.size()
-                    );
-                    for (std::size_t index = 0; index < symbols.size();
-                         ++index) {
-                        const double step = kCeresStepTolerance *
-                                            std::max(
-                                                kCeresStepScaleFloor,
-                                                std::abs(parameters[index])
-                                            );
-                        perturbed[index] = parameters[index] + step;
-                        const double upper = cost_at(perturbed.data());
-                        perturbed[index] = parameters[index] - step;
-                        const double lower = cost_at(perturbed.data());
-                        perturbed[index] = parameters[index];
-                        gradient[index] = (upper - lower) /
-                                          (kCentralDifferenceDivisor * step);
+                    } catch (const std::exception &) {
+                        return false;
                     }
-                    return true;
                 }
 
                 int NumParameters() const override {
@@ -90,7 +96,7 @@ namespace texsolve::solver {
         };
 
         struct LeastSquaresState {
-                CeresResidualData * data = nullptr;
+                std::unique_ptr<CeresResidualData> data;
                 std::vector<double> values;
                 std::size_t variable_count = 0;
         };
@@ -100,12 +106,11 @@ namespace texsolve::solver {
             LeastSquaresState & state
         ) {
             state.values.resize(state.variable_count);
-            auto * data = new CeresResidualData;
+            auto data = std::make_unique<CeresResidualData>();
             for (std::size_t index = 0; index < state.variable_count; ++index) {
                 const auto & name = request.root.children[index].text;
                 const auto initial = request.bindings.find(name);
                 if (initial == request.bindings.end()) {
-                    delete data;
                     return failure(
                         TEXSOLVE_STATUS_INVALID_ARGUMENT,
                         TEXSOLVE_DIAGNOSTIC_INCOMPLETE_PROBLEM,
@@ -116,7 +121,7 @@ namespace texsolve::solver {
                 data->symbols.push_back(SymEngine::symbol(name));
                 state.values[index] = scalar_value(initial->second);
             }
-            state.data = data;
+            state.data = std::move(data);
             return std::nullopt;
         }
 
@@ -211,9 +216,11 @@ namespace texsolve::solver {
         if (auto outcome = initialize_least_squares(request, state)) {
             return *outcome;
         }
-        auto * data = state.data;
+        auto data = std::move(state.data);
         append_ceres_residuals(request.residuals, *data);
-        ceres::GradientProblem problem(data);
+        // GradientProblem takes ownership of the function; transfer only after
+        // every operation that can throw has completed.
+        ceres::GradientProblem problem(data.release());
         ceres::GradientProblemSolver::Summary summary;
         if (auto outcome =
                 solve_ceres_problem(request, problem, state.values, summary)) {

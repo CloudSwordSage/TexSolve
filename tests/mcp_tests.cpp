@@ -179,7 +179,7 @@ namespace {
         params.set("capabilities", texsolve::mcp::Json::object());
         texsolve::mcp::Json client = texsolve::mcp::Json::object();
         client.set("name", "texsolve-tests");
-        client.set("version", "1.0.0");
+        client.set("version", "1.1.0");
         params.set("clientInfo", std::move(client));
 
         const auto response = send(
@@ -574,6 +574,81 @@ namespace {
         response = call_tool(server, "texsolve_simplify", std::move(unknown));
         expect(is_tool_error(response), "unknown arguments are rejected");
 
+        texsolve::mcp::Json meta = texsolve::mcp::Json::object();
+        meta.set("expression", "x");
+        meta.set("_meta", texsolve::mcp::Json::object());
+        response = call_tool(server, "texsolve_simplify", std::move(meta));
+        expect(
+            is_tool_error(response),
+            "undeclared _meta argument is rejected"
+        );
+
+        texsolve::mcp::Json optimize = texsolve::mcp::Json::object();
+        optimize.set("expression", R"(\min_{x}{x^2})");
+        response = call_tool(server, "texsolve_optimize", std::move(optimize));
+        expect(
+            is_tool_error(response) &&
+                first_text(response).find("bindings") != std::string::npos,
+            "optimize requires bindings"
+        );
+
+        texsolve::mcp::Json bad_lower = texsolve::mcp::Json::object();
+        bad_lower.set("expression", R"(\min_{x}{x^2})");
+        texsolve::mcp::Json bad_lower_bindings = texsolve::mcp::Json::object();
+        texsolve::mcp::Json bad_lower_binding = texsolve::mcp::Json::object();
+        bad_lower_binding.set("value", "0");
+        bad_lower_binding.set("lower", 42);
+        bad_lower_bindings.set("x", std::move(bad_lower_binding));
+        bad_lower.set("bindings", std::move(bad_lower_bindings));
+        response = call_tool(server, "texsolve_optimize", std::move(bad_lower));
+        expect(
+            is_tool_error(response) &&
+                first_text(response).find("lower") != std::string::npos,
+            "non-string binding lower bound is rejected"
+        );
+
+        texsolve::mcp::Json empty_lower = texsolve::mcp::Json::object();
+        empty_lower.set("expression", R"(\min_{x}{x^2})");
+        texsolve::mcp::Json empty_bindings = texsolve::mcp::Json::object();
+        texsolve::mcp::Json empty_binding = texsolve::mcp::Json::object();
+        empty_binding.set("value", "0");
+        empty_binding.set("lower", "");
+        empty_bindings.set("x", std::move(empty_binding));
+        empty_lower.set("bindings", std::move(empty_bindings));
+        response =
+            call_tool(server, "texsolve_optimize", std::move(empty_lower));
+        expect(
+            is_tool_error(response) &&
+                first_text(response).find("lower") != std::string::npos,
+            "empty binding lower bound is rejected"
+        );
+
+        texsolve::mcp::Json unknown_binding_field =
+            texsolve::mcp::Json::object();
+        unknown_binding_field.set("expression", R"(\min_{x}{x^2})");
+        texsolve::mcp::Json unknown_field_bindings =
+            texsolve::mcp::Json::object();
+        texsolve::mcp::Json unknown_field_binding =
+            texsolve::mcp::Json::object();
+        unknown_field_binding.set("value", "0");
+        unknown_field_binding.set("bogus", "1");
+        unknown_field_bindings.set("x", std::move(unknown_field_binding));
+        unknown_binding_field.set(
+            "bindings",
+            std::move(unknown_field_bindings)
+        );
+        response = call_tool(
+            server,
+            "texsolve_optimize",
+            std::move(unknown_binding_field)
+        );
+        expect(
+            is_tool_error(response) &&
+                first_text(response).find("unknown binding field") !=
+                    std::string::npos,
+            "nested unknown binding fields are rejected"
+        );
+
         texsolve::mcp::Json malformed = texsolve::mcp::Json::object();
         malformed.set("expression", "\\frac{1}{");
         response = call_tool(server, "texsolve_simplify", std::move(malformed));
@@ -620,6 +695,31 @@ namespace {
             first_text(response).find("context_id") != std::string::npos,
             "texsolve_define missing context_id error names the argument"
         );
+
+        texsolve::mcp::Json empty_context = texsolve::mcp::Json::object();
+        empty_context.set("action", "create");
+        empty_context.set("context_id", "");
+        response =
+            call_tool(server, "texsolve_context", std::move(empty_context), 70);
+        expect(
+            is_tool_error(response) &&
+                first_text(response).find("invalid context_id") !=
+                    std::string::npos,
+            "empty context_id on create is rejected"
+        );
+
+        texsolve::mcp::ServerOptions small_options;
+        small_options.max_message_bytes = 16;
+        texsolve::mcp::McpServer small_server(small_options);
+        const auto oversized = small_server.handle_line(std::string(32, 'x'));
+        expect(oversized.has_value(), "handle_line rejects oversized messages");
+        if (oversized.has_value()) {
+            const auto parsed = texsolve::mcp::parse_json(*oversized);
+            expect(
+                parsed.ok && error_code(parsed.value) == -32600,
+                "handle_line oversized message returns -32600"
+            );
+        }
     }
 
     void test_contexts(texsolve::mcp::McpServer & server) {

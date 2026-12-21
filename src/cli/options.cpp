@@ -4,13 +4,13 @@
 #include <charconv>
 #include <cstdint>
 #include <iostream>
+#include <limits>
 #include <sstream>
 #include <string>
 #include <string_view>
 
 #include "texsolve/cli/render.hpp"
-#include "texsolve/i18n/translation.hpp"
-#include "texsolve/core/limits.hpp"
+#include "texsolve/cli/options.hpp"
 
 namespace texsolve::cli {
 
@@ -51,7 +51,7 @@ namespace texsolve::cli {
             return parse_uint_in_range(
                 value,
                 1,
-                texsolve::kPrecisionHardLimit,
+                std::numeric_limits<uint32_t>::max(),
                 options.precision_digits
             );
         }
@@ -72,7 +72,7 @@ namespace texsolve::cli {
             return parse_uint_in_range(
                 value,
                 1,
-                texsolve::kIterationHardLimit,
+                std::numeric_limits<uint32_t>::max(),
                 options.max_iterations
             );
         }
@@ -128,14 +128,19 @@ namespace texsolve::cli {
     bool configure_repl(
         texsolve_context * context,
         texsolve_context_options & options,
-        std::string_view line
+        std::string_view line,
+        std::string & error
     ) {
         const auto previous = options;
         bool valid = false;
         if (line.starts_with(":precision ")) {
             valid = set_precision(options, line.substr(11));
+            if (!valid)
+                error = translate_message("invalid precision value\n");
         } else if (line.starts_with(":max-iterations ")) {
             valid = set_max_iterations(options, line.substr(16));
+            if (!valid)
+                error = translate_message("invalid maximum iteration count\n");
         } else if (line.starts_with(":backend ")) {
             std::istringstream input(std::string(line.substr(9)));
             std::string category;
@@ -143,12 +148,25 @@ namespace texsolve::cli {
             std::string trailing;
             valid = (input >> category >> name) && !(input >> trailing) &&
                     set_backend(options, category, name);
+            if (!valid)
+                error = translate_message("invalid backend selection\n");
+        } else {
+            error = translate_message("invalid REPL setting\n");
         }
-        if (valid &&
-            texsolve_context_configure(context, &options) == TEXSOLVE_STATUS_OK)
-            return true;
-        options = previous;
-        return false;
+        if (!valid) {
+            options = previous;
+            return false;
+        }
+        const auto status = texsolve_context_configure(context, &options);
+        if (status != TEXSOLVE_STATUS_OK) {
+            options = previous;
+            error = translate_format_message(
+                "context configuration rejected (status {0})\n",
+                {std::to_string(status)}
+            );
+            return false;
+        }
+        return true;
     }
 
     namespace {
@@ -192,9 +210,7 @@ namespace texsolve::cli {
         ) {
             if (++index >= argc ||
                 !set_precision(command.options, argv[index])) {
-                std::cerr << texsolve::i18n::translate(
-                    "invalid precision value\n"
-                );
+                std::cerr << translate_message("invalid precision value\n");
                 return 2;
             }
             command.configure_context = true;
@@ -209,7 +225,7 @@ namespace texsolve::cli {
         ) {
             if (++index >= argc ||
                 !set_max_iterations(command.options, argv[index])) {
-                std::cerr << texsolve::i18n::translate(
+                std::cerr << translate_message(
                     "invalid maximum iteration count\n"
                 );
                 return 2;
@@ -229,9 +245,7 @@ namespace texsolve::cli {
                                          argv[index + 1],
                                          argv[index + 2]
                                      )) {
-                std::cerr << texsolve::i18n::translate(
-                    "invalid backend selection\n"
-                );
+                std::cerr << translate_message("invalid backend selection\n");
                 return 2;
             }
             index += 2;
@@ -246,8 +260,10 @@ namespace texsolve::cli {
             int & index
         ) {
             if (++index >= argc) {
-                std::cerr << texsolve::i18n::translate("missing path after ")
-                          << argv[index - 1] << '\n';
+                std::cerr << translate_format_message(
+                    "missing path after {0}\n",
+                    {argv[index - 1]}
+                );
                 return 2;
             }
             command.file = argv[index];
@@ -339,8 +355,10 @@ namespace texsolve::cli {
                 continue;
             }
             if (is_unknown_option(argument)) {
-                std::cerr << texsolve::i18n::translate("unknown option: ")
-                          << argument << '\n';
+                std::cerr << translate_format_message(
+                    "unknown option: {0}\n",
+                    {std::string(argument)}
+                );
                 return 2;
             }
             command.expressions.emplace_back(argument);

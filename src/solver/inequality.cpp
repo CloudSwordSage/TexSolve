@@ -323,7 +323,14 @@ namespace texsolve::solver {
         }
     } // namespace
 
-    SolverOutput solve_inequality(const Node & root, uint32_t precision) {
+    SolverOutput solve_inequality(
+        const Node & root,
+        uint32_t precision,
+        std::chrono::steady_clock::time_point deadline
+    ) {
+        if (is_deadline_exceeded(deadline)) {
+            return deadline_failure("inequality solve deadline exceeded");
+        }
         if (root.children.size() != 2) {
             return failure(
                 TEXSOLVE_STATUS_SEMANTIC_ERROR,
@@ -340,13 +347,20 @@ namespace texsolve::solver {
                 "inequality requires exactly one unknown"
             );
         }
-        return handle_analytic_errors([&] {
+        if (is_deadline_exceeded(deadline)) {
+            return deadline_failure("inequality solve deadline exceeded");
+        }
+        auto outcome = handle_analytic_errors([&] {
             return solve_inequality_expression(
                 root,
                 symbols.front(),
                 precision
             );
         });
+        if (is_deadline_exceeded(deadline)) {
+            return deadline_failure("inequality solve deadline exceeded");
+        }
+        return outcome;
     }
 
 } // namespace texsolve::solver

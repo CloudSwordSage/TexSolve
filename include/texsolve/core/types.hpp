@@ -12,7 +12,7 @@
 #include <string>
 #include <vector>
 
-#include "texsolve/core/limits.hpp"
+#include "texsolve/model/limits.hpp"
 
 namespace texsolve::core {
 

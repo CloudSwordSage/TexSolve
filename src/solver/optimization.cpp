@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
@@ -16,8 +17,17 @@ namespace texsolve::solver {
         constexpr double kOptimizationConstraintTolerance = 1e-10;
         constexpr uint32_t kMaxOptimizerPrecisionDigits = 12;
         constexpr double kMinOptimizerParameterTolerance = 1e-12;
-        constexpr double kMinFeasibilityTolerance = 1e-6;
-        constexpr double kFeasibilityToleranceFactor = 100.0;
+        // Solution verification stays independent of display precision so a
+        // low precision request cannot silently accept large violations.
+        constexpr double kFeasibilityTolerance = 1e-6;
+
+        struct NloptDeleter {
+                void operator()(nlopt_opt_s * optimizer) const noexcept {
+                    if (optimizer != nullptr)
+                        nlopt_destroy(optimizer);
+                }
+        };
+        using NloptPtr = std::unique_ptr<nlopt_opt_s, NloptDeleter>;
 
         struct ObjectiveData {
                 RCP<const Basic> expression;
@@ -55,6 +65,7 @@ namespace texsolve::solver {
 
         struct OptimizationState {
                 ObjectiveData data;
+                NloptPtr optimizer;
                 std::vector<double> values;
                 std::vector<double> lower;
                 std::vector<double> upper;
@@ -81,7 +92,6 @@ namespace texsolve::solver {
                     state.upper[index] = scalar_value(found->second);
                 }
                 if (state.lower[index] > state.upper[index]) {
-                    nlopt_destroy(state.data.optimizer);
                     return failure(
                         TEXSOLVE_STATUS_SEMANTIC_ERROR,
                         TEXSOLVE_DIAGNOSTIC_DOMAIN_ERROR,
@@ -94,28 +104,46 @@ namespace texsolve::solver {
                     state.upper[index]
                 );
             }
-            nlopt_set_lower_bounds(state.data.optimizer, state.lower.data());
-            nlopt_set_upper_bounds(state.data.optimizer, state.upper.data());
+            if (nlopt_set_lower_bounds(
+                    state.data.optimizer,
+                    state.lower.data()
+                ) < 0 ||
+                nlopt_set_upper_bounds(
+                    state.data.optimizer,
+                    state.upper.data()
+                ) < 0) {
+                return failure(
+                    TEXSOLVE_STATUS_INTERNAL_ERROR,
+                    TEXSOLVE_DIAGNOSTIC_INTERNAL_EXCEPTION,
+                    "NLopt rejected variable bounds"
+                );
+            }
             return std::nullopt;
         }
 
-        void configure_optimization_objective(
+        std::optional<SolverOutput> configure_optimization_objective(
             const OptimizationRequest & request,
             OptimizationState & state
         ) {
-            if (request.root.text == "max") {
-                nlopt_set_max_objective(
-                    state.data.optimizer,
-                    objective_callback,
-                    &state.data
-                );
-            } else {
-                nlopt_set_min_objective(
-                    state.data.optimizer,
-                    objective_callback,
-                    &state.data
+            const nlopt_result status = request.root.text == "max"
+                                            ? nlopt_set_max_objective(
+                                                  state.data.optimizer,
+                                                  objective_callback,
+                                                  &state.data
+                                              )
+                                            : nlopt_set_min_objective(
+                                                  state.data.optimizer,
+                                                  objective_callback,
+                                                  &state.data
+                                              );
+            if (status < 0) {
+                return failure(
+                    TEXSOLVE_STATUS_INTERNAL_ERROR,
+                    TEXSOLVE_DIAGNOSTIC_INTERNAL_EXCEPTION,
+                    "NLopt rejected the objective callback"
                 );
             }
+            return std::nullopt;
         }
 
         std::optional<SolverOutput> initialize_optimization(
@@ -152,8 +180,12 @@ namespace texsolve::solver {
                     "failed to create NLopt optimizer"
                 );
             }
-            state.data.optimizer = optimizer;
-            configure_optimization_objective(request, state);
+            state.optimizer.reset(optimizer);
+            state.data.optimizer = state.optimizer.get();
+            if (auto outcome =
+                    configure_optimization_objective(request, state)) {
+                return outcome;
+            }
             return configure_optimization_bounds(request, state);
         }
 
@@ -175,7 +207,7 @@ namespace texsolve::solver {
             return constraint_data;
         }
 
-        void configure_optimization_constraints(
+        std::optional<SolverOutput> configure_optimization_constraints(
             const OptimizationRequest & request,
             std::size_t variable_count,
             OptimizationState & state
@@ -190,23 +222,31 @@ namespace texsolve::solver {
                 state.constraints.push_back(
                     make_optimization_constraint(constraint, state)
                 );
-                if (constraint.text == "=") {
+                const bool is_equality = constraint.text == "=";
+                if (is_equality)
                     state.constraints.back().is_equality = true;
-                    nlopt_add_equality_constraint(
-                        state.data.optimizer,
-                        objective_callback,
-                        &state.constraints.back(),
-                        kOptimizationConstraintTolerance
-                    );
-                } else {
-                    nlopt_add_inequality_constraint(
-                        state.data.optimizer,
-                        objective_callback,
-                        &state.constraints.back(),
-                        kOptimizationConstraintTolerance
+                const int status = is_equality
+                                       ? nlopt_add_equality_constraint(
+                                             state.data.optimizer,
+                                             objective_callback,
+                                             &state.constraints.back(),
+                                             kOptimizationConstraintTolerance
+                                         )
+                                       : nlopt_add_inequality_constraint(
+                                             state.data.optimizer,
+                                             objective_callback,
+                                             &state.constraints.back(),
+                                             kOptimizationConstraintTolerance
+                                         );
+                if (status < 0) {
+                    return failure(
+                        TEXSOLVE_STATUS_INTERNAL_ERROR,
+                        TEXSOLVE_DIAGNOSTIC_INTERNAL_EXCEPTION,
+                        "NLopt rejected an optimization constraint"
                     );
                 }
             }
+            return std::nullopt;
         }
 
         std::optional<SolverOutput> optimization_status_failure(
@@ -236,23 +276,11 @@ namespace texsolve::solver {
             return std::nullopt;
         }
 
-        void configure_optimization_solver(
+        std::optional<SolverOutput> configure_optimization_solver(
             const OptimizationRequest & request,
             OptimizationState & state
         ) {
             nlopt_opt optimizer = state.data.optimizer;
-            nlopt_set_maxeval(
-                optimizer,
-                static_cast<int>(std::min<uint32_t>(
-                    request.max_iterations,
-                    kMaxSolverIterations
-                ))
-            );
-            nlopt_set_maxtime(
-                optimizer,
-                static_cast<double>(request.deadline_ms) /
-                    kMillisecondsPerSecond
-            );
             // Double-precision optimizers cannot resolve more than ~12
             // significant digits; keep the relative tolerance inside that range
             // instead of a fixed 1e-10 that ignored the requested precision.
@@ -266,14 +294,34 @@ namespace texsolve::solver {
                     ))
                 )
             );
-            nlopt_set_xtol_rel(optimizer, state.xtol);
+            if (nlopt_set_maxeval(
+                    optimizer,
+                    static_cast<int>(std::min<uint32_t>(
+                        request.max_iterations,
+                        kMaxSolverIterations
+                    ))
+                ) < 0 ||
+                nlopt_set_maxtime(
+                    optimizer,
+                    static_cast<double>(request.deadline_ms) /
+                        kMillisecondsPerSecond
+                ) < 0 ||
+                nlopt_set_xtol_rel(optimizer, state.xtol) < 0) {
+                return failure(
+                    TEXSOLVE_STATUS_INTERNAL_ERROR,
+                    TEXSOLVE_DIAGNOSTIC_INTERNAL_EXCEPTION,
+                    "NLopt rejected solver limits"
+                );
+            }
+            return std::nullopt;
         }
 
         std::optional<SolverOutput> run_optimization_solver(
             const OptimizationRequest & request,
             OptimizationState & state
         ) {
-            configure_optimization_solver(request, state);
+            if (auto outcome = configure_optimization_solver(request, state))
+                return outcome;
             const nlopt_result status = nlopt_optimize(
                 state.data.optimizer,
                 state.values.data(),
@@ -286,8 +334,8 @@ namespace texsolve::solver {
                     state.constraints.end(),
                     [](const auto & item) { return item.failed; }
                 );
-            nlopt_destroy(state.data.optimizer);
             state.data.optimizer = nullptr;
+            state.optimizer.reset();
             if (callback_failed) {
                 return failure(
                     TEXSOLVE_STATUS_NOT_CONVERGED,
@@ -359,18 +407,15 @@ namespace texsolve::solver {
         ) {
             // COBYLA can report success for infeasible constraints, so verify
             // the returned point against the bounds and constraint residuals
-            // explicitly.
-            const double feasibility_tolerance = std::max(
-                kMinFeasibilityTolerance,
-                state.xtol * kFeasibilityToleranceFactor
-            );
+            // explicitly using a fixed tolerance independent of display
+            // precision.
             if (auto outcome =
-                    verify_optimization_bounds(state, feasibility_tolerance)) {
+                    verify_optimization_bounds(state, kFeasibilityTolerance)) {
                 return outcome;
             }
             return verify_optimization_constraints(
                 state,
-                feasibility_tolerance
+                kFeasibilityTolerance
             );
         }
 
@@ -424,7 +469,13 @@ namespace texsolve::solver {
                 initialize_optimization(request, variable_count, state)) {
             return *outcome;
         }
-        configure_optimization_constraints(request, variable_count, state);
+        if (auto outcome = configure_optimization_constraints(
+                request,
+                variable_count,
+                state
+            )) {
+            return *outcome;
+        }
         if (auto outcome = run_optimization_solver(request, state)) {
             return *outcome;
         }

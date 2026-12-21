@@ -22,54 +22,30 @@ namespace texsolve::solver {
         constexpr double kNewtonSlopeTolerance = 1e-14;
         constexpr double kRootOrderImaginaryTolerance = 1e-12;
 
+        std::string backend_symbol_name(const std::string & name) {
+            Node symbol;
+            symbol.kind = NodeKind::Symbol;
+            symbol.text = name;
+            return to_backend_syntax(symbol);
+        }
+
         struct OrderedRoot {
                 RCP<const Basic> value;
                 std::complex<double> approximate;
         };
 
-        void fill_linear_system(
-            const Node & root,
-            const std::vector<std::string> & symbols,
-            Eigen::MatrixXd & coefficients,
-            Eigen::VectorXd & constants
-        ) {
-            SymEngine::map_basic_basic zeros;
-            for (const auto & symbol : symbols) {
-                zeros[SymEngine::symbol(symbol)] = SymEngine::integer(0);
-            }
-            for (std::size_t row = 0; row < root.children.size(); ++row) {
-                const auto & equation = root.children[row];
-                auto expression = parse_expression_difference(
-                    equation.children[0],
-                    equation.children[1]
-                );
-                constants(static_cast<Eigen::Index>(row)) =
-                    -SymEngine::eval_double(*expression->subs(zeros));
-                for (std::size_t col = 0; col < symbols.size(); ++col) {
-                    coefficients(
-                        static_cast<Eigen::Index>(row),
-                        static_cast<Eigen::Index>(col)
-                    ) =
-                        SymEngine::eval_double(
-                            *expression->diff(SymEngine::symbol(symbols[col]))
-                                 ->subs(zeros)
-                        );
-                }
-            }
-        }
-
         SolverOutput build_linear_system_output(
             const std::vector<std::string> & symbols,
-            const Eigen::VectorXd & solution,
+            const SymEngine::DenseMatrix & solution,
             uint32_t precision
         ) {
             SolverOutput output;
             output.root.kind = TEXSOLVE_RESULT_MAPPING;
-            output.root.backend = "eigen";
+            output.root.backend = "symengine";
             for (std::size_t index = 0; index < symbols.size(); ++index) {
-                output.root.children.push_back(scalar(
+                output.root.children.push_back(basic_scalar(
                     symbols[index],
-                    solution(static_cast<Eigen::Index>(index)),
+                    *solution.get(static_cast<unsigned>(index), 0),
                     precision
                 ));
             }
@@ -77,40 +53,145 @@ namespace texsolve::solver {
             return output;
         }
 
-        SolverOutput solve_equation_cases(
-            const Node & root,
-            uint32_t precision
+        bool is_linear_in_unknowns(
+            const std::vector<RCP<const Basic>> & expressions,
+            const std::vector<RCP<const SymEngine::Symbol>> & unknowns
         ) {
-            std::vector<std::string> symbols;
+            for (const auto & expression : expressions) {
+                for (const auto & unknown : unknowns) {
+                    const auto derivative = expression->diff(unknown);
+                    for (const auto & symbol :
+                         SymEngine::free_symbols(*derivative)) {
+                        for (const auto & candidate : unknowns) {
+                            if (SymEngine::eq(*symbol, *candidate))
+                                return false;
+                        }
+                    }
+                }
+            }
+            return true;
+        }
+
+        SolverOutput solve_equation_cases(
+            const SolveRequest & request,
+            std::chrono::steady_clock::time_point deadline
+        ) {
+            const auto & root = request.root;
+            if (root.children.empty()) {
+                return failure(
+                    TEXSOLVE_STATUS_INVALID_ARGUMENT,
+                    TEXSOLVE_DIAGNOSTIC_INCOMPLETE_PROBLEM,
+                    "equation system is empty"
+                );
+            }
+            for (const auto & equation : root.children) {
+                if (equation.kind != NodeKind::Relation ||
+                    equation.text != "=" || equation.children.size() != 2) {
+                    return failure(
+                        TEXSOLVE_STATUS_BACKEND_UNSUPPORTED,
+                        TEXSOLVE_DIAGNOSTIC_BACKEND_CAPABILITY,
+                        "equation systems must contain equality relations"
+                    );
+                }
+            }
+            std::vector<std::string> all_symbols;
             for (const auto & equation : root.children)
-                collect_symbols(equation, symbols);
-            std::sort(symbols.begin(), symbols.end());
-            if (symbols.empty() || root.children.size() != symbols.size()) {
+                collect_symbols(equation, all_symbols);
+            std::vector<std::string> unbound_symbols;
+            for (const auto & name : all_symbols) {
+                if (!request.bindings.contains(name))
+                    unbound_symbols.push_back(name);
+            }
+            std::vector<std::string> symbols;
+            bool substitute_bindings = false;
+            if (!unbound_symbols.empty() &&
+                unbound_symbols.size() == root.children.size()) {
+                symbols = unbound_symbols;
+                substitute_bindings = true;
+            } else if (all_symbols.size() == root.children.size()) {
+                symbols = all_symbols;
+            } else {
                 return failure(
                     TEXSOLVE_STATUS_INVALID_ARGUMENT,
                     TEXSOLVE_DIAGNOSTIC_INCOMPLETE_PROBLEM,
                     "linear system must have one equation per unknown"
                 );
             }
-            Eigen::MatrixXd coefficients(root.children.size(), symbols.size());
-            Eigen::VectorXd constants(root.children.size());
+            std::sort(symbols.begin(), symbols.end());
+            SymEngine::map_basic_basic substitutions;
+            if (substitute_bindings) {
+                for (const auto & name : all_symbols) {
+                    if (!request.bindings.contains(name))
+                        continue;
+                    substitutions[SymEngine::symbol(
+                        backend_symbol_name(name)
+                    )] =
+                        SymEngine::parse(
+                            to_backend_syntax(request.bindings.at(name))
+                        );
+                }
+            }
+            std::vector<RCP<const Basic>> expressions;
+            expressions.reserve(root.children.size());
+            for (const auto & equation : root.children) {
+                if (is_deadline_exceeded(deadline))
+                    return deadline_failure("equation solve deadline exceeded");
+                auto expression = parse_expression_difference(
+                    equation.children[0],
+                    equation.children[1]
+                );
+                if (!substitutions.empty())
+                    expression = expression->subs(substitutions);
+                expressions.push_back(std::move(expression));
+            }
+            std::vector<RCP<const SymEngine::Symbol>> unknowns;
+            SymEngine::map_basic_basic zeros;
+            for (const auto & name : symbols) {
+                const auto unknown =
+                    SymEngine::symbol(backend_symbol_name(name));
+                unknowns.push_back(unknown);
+                zeros[unknown] = SymEngine::zero;
+            }
+            if (!is_linear_in_unknowns(expressions, unknowns)) {
+                return failure(
+                    TEXSOLVE_STATUS_NO_ANALYTIC_SOLUTION,
+                    TEXSOLVE_DIAGNOSTIC_BACKEND_CAPABILITY,
+                    "nonlinear equation systems are not supported by the "
+                    "analytic solver"
+                );
+            }
+            const auto size = static_cast<unsigned>(symbols.size());
+            SymEngine::DenseMatrix coefficients(size, size);
+            SymEngine::DenseMatrix constants(size, 1);
+            for (unsigned row = 0; row < size; ++row) {
+                const auto & expression = expressions[row];
+                constants.set(row, 0, SymEngine::neg(expression->subs(zeros)));
+                for (unsigned col = 0; col < size; ++col) {
+                    coefficients.set(row, col, expression->diff(unknowns[col]));
+                }
+            }
             try {
-                fill_linear_system(root, symbols, coefficients, constants);
-                const auto decomposition = coefficients.fullPivLu();
-                if (decomposition.rank() != coefficients.cols()) {
+                if (SymEngine::is_number_and_zero(
+                        *SymEngine::simplify(coefficients.det())
+                    )) {
                     return failure(
                         TEXSOLVE_STATUS_SEMANTIC_ERROR,
                         TEXSOLVE_DIAGNOSTIC_SINGULAR_MATRIX,
                         "linear system is singular or underdetermined"
                     );
                 }
-                const Eigen::VectorXd solution = decomposition.solve(constants);
-                return build_linear_system_output(symbols, solution, precision);
+                SymEngine::DenseMatrix solution(size, 1);
+                SymEngine::LU_solve(coefficients, constants, solution);
+                return build_linear_system_output(
+                    symbols,
+                    solution,
+                    request.precision_digits
+                );
             } catch (const std::exception & error) {
                 return failure(
-                    TEXSOLVE_STATUS_BACKEND_UNSUPPORTED,
-                    TEXSOLVE_DIAGNOSTIC_BACKEND_CAPABILITY,
-                    error.what()
+                    TEXSOLVE_STATUS_INTERNAL_ERROR,
+                    TEXSOLVE_DIAGNOSTIC_INTERNAL_EXCEPTION,
+                    std::string("linear system solve failed: ") + error.what()
                 );
             }
         }
@@ -422,7 +503,7 @@ namespace texsolve::solver {
                               std::chrono::milliseconds(request.deadline_ms);
         if (request.root.kind == NodeKind::Relation &&
             request.root.text == "cases") {
-            return solve_equation_cases(request.root, request.precision_digits);
+            return solve_equation_cases(request, deadline);
         }
         if (request.root.kind != NodeKind::Relation ||
             request.root.children.size() != 2) {
@@ -430,7 +511,11 @@ namespace texsolve::solver {
         }
         if (request.root.text != "=") {
             if (is_inequality_relation(request.root.text)) {
-                return solve_inequality(request.root, request.precision_digits);
+                return solve_inequality(
+                    request.root,
+                    request.precision_digits,
+                    deadline
+                );
             }
             return unsupported_equation_request();
         }

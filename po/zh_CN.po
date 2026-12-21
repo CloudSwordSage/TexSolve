@@ -1,6 +1,6 @@
 msgid ""
 msgstr ""
-"Project-Id-Version: TexSolve 1.0.0\n"
+"Project-Id-Version: TexSolve 1.1.0\n"
 "PO-Revision-Date: 2026-08-13 00:00+0800\n"
 "Last-Translator: TexSolve contributors\n"
 "Language: zh_CN\n"
@@ -105,23 +105,32 @@ msgstr "采样点"
 msgid "value"
 msgstr "值"
 
-msgid "  backend: "
-msgstr "  后端："
+msgid "  backend: {0}\n"
+msgstr "  后端：{0}\n"
 
-msgid "variables, "
-msgstr "个变量，"
-
-msgid "functions\n"
-msgstr "个函数\n"
+msgid "{0} variables, {1} functions\n"
+msgstr "{0} 个变量，{1} 个函数\n"
 
 msgid "invalid REPL setting\n"
 msgstr "无效的 REPL 设置\n"
 
-msgid "missing path after "
-msgstr "以下选项后缺少路径："
+msgid "missing path after {0}\n"
+msgstr "以下选项后缺少路径：{0}\n"
 
-msgid "unknown option: "
-msgstr "未知选项："
+msgid "unknown option: {0}\n"
+msgstr "未知选项：{0}\n"
+
+msgid "context configuration rejected (status {0})\n"
+msgstr "引擎拒绝上下文配置（状态 {0}）\n"
+
+msgid "failed to clear context definitions\n"
+msgstr "无法清空上下文中已保存的定义\n"
+
+msgid "failed to list definitions\n"
+msgstr "无法列出已保存定义\n"
+
+msgid "snapshot is missing definition collections\n"
+msgstr "快照缺少定义集合\n"
 
 msgid "--repl cannot be combined with input, operation, or debug options\n"
 msgstr "--repl 不能与输入、操作或调试选项组合使用\n"

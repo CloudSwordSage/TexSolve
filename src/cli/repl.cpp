@@ -9,7 +9,6 @@
 #include "texsolve/cli/execute.hpp"
 #include "texsolve/cli/options.hpp"
 #include "texsolve/cli/render.hpp"
-#include "texsolve/i18n/translation.hpp"
 
 namespace texsolve::cli {
 
@@ -28,7 +27,11 @@ namespace texsolve::cli {
                 return true;
             }
             if (line == ":clear") {
-                texsolve_context_reset(context);
+                if (texsolve_context_reset(context) != TEXSOLVE_STATUS_OK) {
+                    std::cerr << translate_message(
+                        "failed to clear context definitions\n"
+                    );
+                }
                 return true;
             }
             if (line == ":definitions") {
@@ -38,9 +41,12 @@ namespace texsolve::cli {
             if (line.starts_with(":precision ") ||
                 line.starts_with(":max-iterations ") ||
                 line.starts_with(":backend ")) {
-                if (!configure_repl(context, options, line)) {
+                std::string error;
+                if (!configure_repl(context, options, line, error)) {
                     std::cerr
-                        << texsolve::i18n::translate("invalid REPL setting\n");
+                        << (error.empty()
+                                ? translate_message("invalid REPL setting\n")
+                                : error);
                 }
                 return true;
             }
@@ -64,7 +70,6 @@ namespace texsolve::cli {
                 if (!input.text.empty())
                     history.push_back(input.text);
             } else {
-                std::cout << "> ";
                 if (!std::getline(std::cin, line))
                     return 0;
             }

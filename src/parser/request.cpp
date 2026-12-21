@@ -1,7 +1,7 @@
-#include "texsolve/parser/ast.hpp"
 #include "texsolve/parser/lexicon.hpp"
 #include "texsolve/parser/parser.hpp"
 #include <algorithm>
+#include <cctype>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -51,17 +51,20 @@ namespace texsolve::parser {
                     TEXSOLVE_DIAGNOSTIC_TRAILING_INPUT
                 );
             }
+            if (root && !error_ &&
+                !validate_derivative_shapes(*root, allow_ode_clause_)) {
+                root.reset();
+            }
             if (root && !error_) {
                 output.ok = true;
                 output.root = std::move(*root);
-                render_node(output.root, 0, output.ast);
                 output.node_count = node_count_;
                 return output;
             }
         }
         output.message = message_;
         output.error_begin = offset_ + error_pos_;
-        output.error_end = offset_ + std::min(input_.size(), error_pos_ + 1);
+        output.error_end = offset_ + error_end_;
         output.diagnostic_code = diagnostic_code_;
         output.node_count = node_count_;
         return output;
@@ -409,12 +412,36 @@ namespace texsolve::parser {
             if (numerator.starts_with("d^")) {
                 const auto state_position =
                     numerator.find_first_not_of("0123456789", 2);
-                order = static_cast<unsigned>(
-                    std::stoul(numerator.substr(2, state_position - 2))
-                );
-                state_begin = state_position;
+                const auto order_text =
+                    state_position == std::string::npos
+                        ? numerator.substr(2)
+                        : numerator.substr(2, state_position - 2);
+                const auto parsed_order = parse_positive_integer(order_text);
+                if (!parsed_order)
+                    return false;
+                order = *parsed_order;
+                state_begin = state_position == std::string::npos
+                                  ? numerator.size()
+                                  : state_position;
             }
-            const auto state = numerator.substr(state_begin);
+            auto state_begin_pos = state_begin;
+            while (state_begin_pos < numerator.size() &&
+                   std::isspace(
+                       static_cast<unsigned char>(numerator[state_begin_pos])
+                   )) {
+                ++state_begin_pos;
+            }
+            auto state_end = numerator.find_last_not_of(" \t\r\n");
+            const auto state = state_begin_pos >= numerator.size() ||
+                                       state_end == std::string::npos ||
+                                       state_end < state_begin_pos
+                                   ? std::string{}
+                                   : numerator.substr(
+                                         state_begin_pos,
+                                         state_end - state_begin_pos + 1
+                                     );
+            if (state.empty())
+                return false;
             for (unsigned derivative = 0; derivative < order; ++derivative) {
                 required.push_back(state + std::string(derivative, '\''));
             }

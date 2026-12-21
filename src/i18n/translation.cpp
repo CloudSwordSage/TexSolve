@@ -116,10 +116,14 @@ namespace texsolve::i18n {
 
     } // namespace
 
+    void initialize_process_locale() {
+        static std::once_flag once;
+        std::call_once(once, [] { apply_locale(selected_locale_override()); });
+    }
+
     void initialize() {
         static std::once_flag once;
         std::call_once(once, [] {
-            apply_locale(selected_locale_override());
             const auto path = utf8_path(locale_directory());
             bindtextdomain("texsolve", path.c_str());
             bind_textdomain_codeset("texsolve", "UTF-8");
@@ -129,14 +133,25 @@ namespace texsolve::i18n {
 
     std::string translate(std::string_view message) {
         initialize();
-        static constexpr std::string_view prefix =
-            "multiple integral normalization failed: ";
-        if (message.starts_with(prefix)) {
-            return std::string(dgettext("texsolve", prefix.data())) +
-                   std::string(message.substr(prefix.size()));
-        }
         const std::string id(message);
         return dgettext("texsolve", id.c_str());
+    }
+
+    std::string translate_format(
+        std::string_view message,
+        std::initializer_list<std::string> args
+    ) {
+        std::string result = translate(message);
+        std::size_t index = 0;
+        for (const auto & argument : args) {
+            const std::string marker = "{" + std::to_string(index++) + "}";
+            for (std::size_t position = result.find(marker);
+                 position != std::string::npos;
+                 position = result.find(marker, position + argument.size())) {
+                result.replace(position, marker.size(), argument);
+            }
+        }
+        return result;
     }
 
 } // namespace texsolve::i18n
