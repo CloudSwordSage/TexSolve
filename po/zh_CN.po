@@ -1,6 +1,6 @@
 msgid ""
 msgstr ""
-"Project-Id-Version: TexSolve 0.1.0\n"
+"Project-Id-Version: TexSolve 1.0.0\n"
 "PO-Revision-Date: 2026-08-13 00:00+0800\n"
 "Last-Translator: TexSolve contributors\n"
 "Language: zh_CN\n"

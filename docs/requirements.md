@@ -145,7 +145,7 @@ TexSolve 是面向 Windows x64 的 LaTeX 数学表达式计算引擎。首版同
 
 **验收标准：**
 
-1. 项目版本为 `0.1.0`，ABI 版本为 `1`；顶层跨版本结构必须带 `struct_size` 和 `abi_version`，嵌套结构由所属顶层 ABI 版本和显式 stride 管理。
+1. 项目版本为 `1.0.0`，ABI 版本为 `1`；顶层跨版本结构必须带 `struct_size` 和 `abi_version`，嵌套结构由所属顶层 ABI 版本和显式 stride 管理。
 2. 动态库、静态库和 CLI 必须使用同一公开 C 头；CLI 默认动态链接 DLL。
 3. 所有分配对象必须由创建它的库函数释放，调用方不得跨 CRT 释放。
 4. 安装结果必须提供 CMake package，使下游可分别链接共享或静态目标。

@@ -4,8 +4,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define TEXSOLVE_VERSION_MAJOR 0
-#define TEXSOLVE_VERSION_MINOR 1
+#define TEXSOLVE_VERSION_MAJOR 1
+#define TEXSOLVE_VERSION_MINOR 0
 #define TEXSOLVE_VERSION_PATCH 0
 #define TEXSOLVE_ABI_VERSION 1u
 
